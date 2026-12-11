@@ -349,14 +349,19 @@ tybw = dict(primary=(4,1), local=1, absolute=41, local_scoped=True,
             local_title="BLEACH Sennen Kessen hen Kashin tan",
             alternate_parent=True, parent_titles=["Bleach","블리치","死神"],
             tvdb=(17,41), tmdb=(2,41))
-assert query_set(["Bleach Thousand Year Blood War", "BLEACH Sennen Kessen hen Kashin tan",
-                  "Bleach","블리치","死神"], ["en","en","en","ko","zh"], tybw) == expected_queries([
+tybw_actual = query_set(["Bleach Thousand Year Blood War", "BLEACH Sennen Kessen hen Kashin tan",
+                  "Bleach","블리치","死神"], ["en","en","en","ko","zh"], tybw)
+tybw_expected = expected_queries([
     ("Bleach Thousand Year Blood War", ["S04E01","E41","S04",""]),
     ("BLEACH Sennen Kessen hen Kashin tan", ["S04E01","S01E01","E01",""]),
     ("Bleach", ["S17E41","S17"]),
     ("블리치", ["S17E41","S17"]),
     ("死神", ["S17E41","S17"]),
 ])
+assert tybw_actual == tybw_expected, {
+    "unexpected": sorted(tybw_actual - tybw_expected),
+    "missing": sorted(tybw_expected - tybw_actual),
+}
 
 for english, korean, chinese, s, e, absolute, first_end in (
     ("One Piece","원피스","航海王",23,25,1180,8),
@@ -394,6 +399,8 @@ for raw, expected in (
 for raw, expected in (
     ("Bleach Thousand Year Blood War S04E01", True),
     ("Bleach Thousand Year Blood War E41", True),
+    ("Bleach Thousand Year Blood War S17E41", False),
+    ("Bleach Thousand Year Blood War S17", False),
     ("BLEACH Sennen Kessen hen Kashin tan E01", True),
     ("BLEACH Sennen Kessen hen Kashin tan S01E01", True),
     ("BLEACH Sennen Kessen hen Kashin tan S04E01", True),

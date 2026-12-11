@@ -799,7 +799,9 @@ class JackettService:
                     all_search_tasks.append((create_params(text_base, title,
                         f"S01E{mapping['local']:02d}"), f"AnimeLocalS01-{lang}"))
                 tvdb = mapping.get('tvdb')
-                if tvdb and tuple(tvdb) != (int(season), int(episode)) and tvdb[0] != int(season):
+                if (not mapping.get('alternate_parent') and tvdb
+                        and tuple(tvdb) != (int(season), int(episode))
+                        and tvdb[0] != int(season)):
                     s,e = tvdb
                     all_search_tasks.extend((
                         (create_params(text_base, title, f"S{s:02d}E{e:02d}"), f"AnimeTVDB-{lang}"),

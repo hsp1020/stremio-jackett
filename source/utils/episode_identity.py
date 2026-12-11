@@ -203,8 +203,9 @@ def anime_episode_match(raw, seasons, episodes, mapping, release=None, pack=True
 
     coords = [(season, episode)]
     tvdb = mapping.get('tvdb')
-    if tvdb and (re.search(r'(?i)(?<![A-Za-z0-9])tvdb(?![A-Za-z0-9])', scope)
-                 or (tvdb[0] != season and tvdb[0] in ss)):
+    if (not mapping.get('alternate_parent') and tvdb
+            and (re.search(r'(?i)(?<![A-Za-z0-9])tvdb(?![A-Za-z0-9])', scope)
+                 or (tvdb[0] != season and tvdb[0] in ss))):
         coords = [tuple(tvdb)]
     if coords == [(season, episode)] and anime_local_s01(mapping.get('imdb_title') or '', mapping, role):
         coords.append((1,local))
