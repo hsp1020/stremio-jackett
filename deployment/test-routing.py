@@ -47,9 +47,6 @@ with patch("metdata.tmdb.requests.get", return_value=FakeResponse(mapping(tvdb_s
         "tt36034547", "2", "1"
     ]
     assert tmdb._TMDB__convert_anime_to_imdb(["kitsu", "50634"], "movie") == ["tt36034547"]
-    with patch.object(tmdb, "_TMDB__get_tmdb_metadata", side_effect=lambda i, parts, kind: (i, parts, kind)):
-        result = tmdb.get_metadata("kitsu:50634:5", "series")
-        assert result == ("tt36034547:2:5", ["tt36034547", "2", "5"], "series")
 
 # MAL input follows the same IMDb conversion with MAL-specific request and identity check.
 with patch("metdata.tmdb.requests.get", return_value=FakeResponse(mapping(tvdb_season=2))) as network:
@@ -58,10 +55,110 @@ with patch("metdata.tmdb.requests.get", return_value=FakeResponse(mapping(tvdb_s
     ]
     assert network.call_args.kwargs["params"] == {"idType": "malId", "idValue": 12345}
     assert tmdb._TMDB__convert_anime_to_imdb(["mal", "12345"], "movie") == ["tt36034547"]
-    with patch.object(tmdb, "_TMDB__get_tmdb_metadata", side_effect=lambda i, parts, kind: (i, parts, kind)):
-        assert tmdb.get_metadata("mal:12345:7", "series") == (
-            "tt36034547:2:7", ["tt36034547", "2", "7"], "series"
-        )
+
+
+# Public series routing now uses the real shared resolver, not the private
+# legacy converter. Mock both services at the HTTP boundary, and return
+# a real Series from TMDB so that metadata attachment is exercised too.
+from metdata.anime_mapping import _cache as anime_cache, _lock as anime_lock
+
+def anime_response():
+    payload = mapping(imdb_season=1, tvdb_season=3, tmdb_season=2)
+    data = payload["data"]
+    data["mappings"]["anilistId"] = 23456
+    data["imdb"].update(id="tt36034547", fromEpisode=13, title="Example")
+    data["tvdb"]["fromEpisode"] = 13
+    return payload
+
+def reverse_rows():
+    return [
+        {"kitsu_id": kid, "kitsuEpisode": local, "season": 1,
+         "episode": offset + local, "absoluteEpisode": offset + local}
+        for kid, offset, count in ((50633, 0, 12), (50634, 12, 13))
+        for local in range(1, count + 1)
+    ]
+
+def mock_anime_http(url, **kwargs):
+    if url.endswith("/api/v1/anime"):
+        key = kwargs["params"]["idType"]
+        assert kwargs["params"]["idValue"] == {
+            "kitsuId": 50634, "malId": 12345, "anilistId": 23456,
+        }[key]
+        return FakeResponse(anime_response())
+    if url.endswith("/kitsu:50634.json"):
+        return FakeResponse({"meta": {"id": "kitsu:50634", "name": "Example Part 2",
+            "videos": [
+                {"episode": n, "imdb_id": "tt36034547", "imdbSeason": 1,
+                 "imdbEpisode": n + 12, "absoluteEpisode": n + 12}
+                for n in range(1, 14)
+            ]}})
+    if url.endswith("/tt36034547.json"):
+        return FakeResponse({"meta": {"id": "tt36034547", "name": "Example",
+                                       "videos": reverse_rows()}})
+    raise AssertionError(f"Unexpected anime request: {url}")
+
+def fake_series_details(i, parts, kind):
+    assert kind == "series"
+    assert parts[0] == "tt36034547"
+    return Series(i, ["Example"], f"S{int(parts[1]):02d}",
+                  f"E{int(parts[2]):02d}", ["en"], "2026")
+
+with anime_lock:
+    anime_cache.clear()
+try:
+    with patch("metdata.anime_mapping.requests.get", side_effect=mock_anime_http) as network, \
+         patch.object(tmdb, "_TMDB__get_tmdb_metadata", side_effect=fake_series_details) as details:
+        for source, local in (("kitsu:50634", 5), ("mal:12345", 7), ("anilist:23456", 2)):
+            episode = local + 12
+            result = tmdb.get_metadata(f"{source}:{local}", "series")
+            assert isinstance(result, Series)
+            assert result.id == f"tt36034547:1:{episode}"
+            assert (result.season, result.episode) == ("S01", f"E{episode:02d}")
+            crosswalk = result.anime_mapping
+            assert crosswalk["imdb"] == ("tt36034547", 1, episode)
+            assert crosswalk["tmdb"] == (2, episode)
+            assert crosswalk["tvdb"] == (3, episode)
+            assert crosswalk["tmdb_id"] == 278043
+            assert crosswalk["local"] == local and crosswalk["absolute"] == episode
+            assert crosswalk["part"] == 2 and crosswalk["part_count"] == 2
+            assert (crosswalk["part_start"], crosswalk["part_end"]) == (13, 25)
+            details.assert_called_with(result.id, ["tt36034547", "1", str(episode)], "series")
+        calls = network.call_count
+        assert calls == 5  # three AIO namespaces, shared forward and reverse Kitsu
+        assert tmdb.get_metadata("kitsu:50634:6", "series").episode == "E18"
+        assert network.call_count == calls
+finally:
+    with anime_lock:
+        anime_cache.clear()
+
+# A TVDB coordinate by itself is not proof of an IMDb coordinate. An
+# explicitly excluded local episode may still be searched by its local title.
+def excluded_http(url, **kwargs):
+    if url.endswith("/api/v1/anime"):
+        payload = anime_response()
+        payload["data"]["imdb"]["nonImdbEpisodes"] = [5]
+        return FakeResponse(payload)
+    if url.endswith("/kitsu:50634.json"):
+        return FakeResponse({"meta": {"id": "kitsu:50634", "name": "Example Part 2",
+                                       "videos": [{"episode": 5}]}})
+    if url.endswith("/tt36034547.json"):
+        return FakeResponse({"meta": {"id": "tt36034547", "name": "Example",
+                                       "videos": []}})
+    raise AssertionError(f"Unexpected anime request: {url}")
+
+try:
+    with patch("metdata.anime_mapping.requests.get", side_effect=excluded_http), \
+         patch.object(tmdb, "_TMDB__get_tmdb_metadata") as details:
+        result = tmdb.get_metadata("kitsu:50634:5", "series")
+        assert isinstance(result, Series)
+        assert result.id == "kitsu:50634:5"
+        assert result.anime_mapping["excluded"] is True
+        assert result.anime_mapping["local_only"] is True
+        assert result.anime_mapping["imdb"] is None
+        details.assert_not_called()
+finally:
+    with anime_lock:
+        anime_cache.clear()
 
 wrong_mal = mapping(tvdb_season=2)
 wrong_mal["data"]["mappings"]["malId"] = 99999

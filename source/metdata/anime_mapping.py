@@ -212,7 +212,8 @@ def _build(data, kid, local, row, reverse, name=None, requested=None):
     result = {'local': local, 'kitsu': kid, 'absolute': absolute,
               'imdb': exact, 'tmdb': tmdb if exact else None,
               'tvdb': tvdb if exact else None, 'primary': primary,
-              'tmdb_id': integer(ids.get('tmdbId'), 1) if exact else None,
+              'tmdb_id': (integer(ids.get('tmdbId'), 1) or
+                          integer(ids.get('themoviedbId'), 1)) if exact else None,
               'imdb_title': (reverse or {}).get('name') or imdb.get('title'),
               'local_title': name, 'excluded': excluded, 'local_only': not bool(exact),
               'alternate_parent': bool(exact and parent_id and parent_id != exact[0])}
