@@ -633,6 +633,7 @@ class JackettService:
         ), None)
         imdb_only = has_imdb_search_capability and (english_index is None or not supports_query)
 
+        mapping = getattr(series, 'anime_mapping', None)
         season = f"{int(series.season.replace('S', '')):02d}"
         episode = f"{int(series.episode.replace('E', '')):02d}"
 
@@ -806,7 +807,7 @@ class JackettService:
                 all_search_tasks.append((params_episode, f"Episode-{lang}"))
 
             if (
-                int(season) >= 2
+                (int(season) >= 2 or mapping)
                 and hasattr(series, 'total_episodes')
                 and series.total_episodes
             ):
@@ -814,8 +815,12 @@ class JackettService:
                     total_suffix = f"e{int(series.total_episodes):02d}"
                 else:
                     total_suffix = f"E{int(series.total_episodes):02d}"
+                total_base = base_params.copy()
+                if mapping:
+                    # Absolute episode is a text query, not an IMDb coordinate.
+                    total_base.pop(self.IMDB_ID_PARAM, None)
                 params_total = create_params(
-                    base_params,
+                    total_base,
                     titles[index],
                     total_suffix,
                 )
@@ -828,6 +833,22 @@ class JackettService:
                 )
                 all_search_tasks.append((params_season, f"Season-{lang}"))
 
+            if mapping and mapping.get('part'):
+                # Part-local text search must not carry structured IMDb
+                # episode parameters from the combined season.
+                part_base = base_params.copy()
+                part_base.pop(self.IMDB_ID_PARAM, None)
+                part_title = f"{titles[index]} Part {mapping['part']}"
+                all_search_tasks.append((create_params(part_base, part_title,
+                    f"E{mapping['local']:02d}"), f"AnimePart-{lang}"))
+            if mapping and mapping.get('alternate_parent') and titles[index] in (
+                    mapping.get('parent_titles') or ()):
+                coords = mapping.get('tmdb') or mapping.get('tvdb')
+                if coords:
+                    parent_base = base_params.copy()
+                    parent_base.pop(self.IMDB_ID_PARAM, None)
+                    all_search_tasks.append((create_params(parent_base, titles[index],
+                        f"S{coords[0]:02d}E{coords[1]:02d}"), f"AnimeParent-{lang}"))
             all_search_tasks.append((params_title_only, f"Title-{lang}"))
 
         if not all_search_tasks:

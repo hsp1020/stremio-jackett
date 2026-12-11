@@ -93,11 +93,8 @@ class TorrentSmartContainer:
                 for variants in details["rd"]:
                     for file_index, file in variants.items():
 
-                        clean_season = media.season.replace("S", "")
-                        clean_episode = media.episode.replace("E", "")
-                        numeric_season = int(clean_season)
-                        numeric_episode = int(clean_episode)
-                        if season_episode_in_filename(file["filename"], numeric_season, numeric_episode):
+                        if season_episode_in_filename(file["filename"], media.season, media.episode,
+                                getattr(media, 'anime_mapping', None), torrent_item.raw_title):
 
                             files.append({
                                 "file_index": file_index,
@@ -136,7 +133,8 @@ class TorrentSmartContainer:
 
             files = []
             self.__explore_folders(data["files"], files, 1, torrent_item.type, media.season,
-                                   media.episode)
+                                   media.episode, getattr(media, 'anime_mapping', None),
+                                   torrent_item.raw_title)
 
             if files:
                 count += 1
@@ -158,7 +156,9 @@ class TorrentSmartContainer:
                     file_index=1,
                     type=torrent_item.type,
                     season=media.season,
-                    episode=media.episode
+                    episode=media.episode,
+                    mapping=getattr(media, 'anime_mapping', None),
+                    release=torrent_item.raw_title
             )
             if files:
                 count += 1
@@ -216,13 +216,14 @@ class TorrentSmartContainer:
         self.logger.info(f"중복 제거 완료: {len(items_dict)} / {len(items)}")
         return items_dict
 
-    def __explore_folders(self, folder, files, file_index, type, season=None, episode=None):
+    def __explore_folders(self, folder, files, file_index, type, season=None, episode=None,
+                          mapping=None, release=None):
         if type == "series":
             for file in folder:
                 if "e" in file or "files" in file:
                     sub_folder = file.get("e") or file.get("files")
                     file_index = self.__explore_folders(sub_folder, files, file_index, type, season,
-                                                        episode)
+                                                        episode, mapping, release)
                     continue
 
                 file_name = file.get("n") or file.get("name")
@@ -231,7 +232,7 @@ class TorrentSmartContainer:
                     self.logger.warning(f"Filename missing for : {file}")
                     continue
 
-                if season_episode_in_filename(file_name, season, episode):
+                if season_episode_in_filename(file_name, season, episode, mapping, release):
                     files.append({
                         "file_index": file_index,
                         "title": file_name,

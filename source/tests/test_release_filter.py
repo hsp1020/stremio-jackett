@@ -238,6 +238,52 @@ class ReleaseFilterTests(unittest.TestCase):
         self.assertIsNone(ReleaseIdentity(['Example'], regular_count=2,
                           season_dates=((1, '2024-07-01'), (2, '2024-01-01'))).date_season('Example.E01.240101'))
 
+    def test_resolution_is_not_episode_range(self):
+        media = series(['Example Show'], 2022, 1, 14, count=1)
+        for suffix in ('1080p', '720p', '480p', '2160P', '4K', '2k',
+                       '10bit', '265HEVC'):
+            self.check(media, f'Example Show - S01E01 - {suffix}.mkv', False)
+            self.check(media, f'Example Show - S01E14 - {suffix}.mkv', True)
+        for suffix in ('E10-25', 'E10-E25', 'E10~25', 'S01E10-25',
+                       'S01E10-25v2', 'E10,14,25'):
+            self.check(media, f'Example Show {suffix}.1080p', True)
+        self.check(media, 'Example Show E01-13.1080p', False)
+        long = series(['Example Show'], 2022, 1, 1083, count=1)
+        self.check(long, 'Example Show E1080-E1085.1080p', True)
+        self.check(long, 'Example Show E1080-1080p', False)
+
+    def test_explicit_episode_tokens(self):
+        from utils.episode_identity import explicit_episode_spans, episode_evidence, explicit_seasons
+        for suffix in ('1080p', '720p', '480p', '2160P', '4K', '2k', '10bit', '265HEVC', 'x264'):
+            raw = f'Example Show - S01E01 - {suffix}.mkv'
+            self.assertEqual(explicit_episode_spans(raw), [(1, 1, 1)], raw)
+            self.assertEqual(episode_evidence(raw, range(1, 109), (14,)), {1}, raw)
+        for raw in ('E10-25', 'E10-E25', 'E10~25', 'S01E10-25', 'S01E10-25v2'):
+            self.assertIn(14, episode_evidence(raw, (), (14,)), raw)
+        self.assertEqual(explicit_seasons('Example Show S1+S3'), {1, 3})
+        self.assertEqual(explicit_episode_spans('Example Show E1080-E1085'), [(None, 1080, 1085)])
+
+    def test_verified_part_scope(self):
+        from utils.episode_identity import anime_episode_match
+        mapping = {'primary': (1, 14), 'local': 2, 'part': 2,
+                   'part_start': 13, 'part_end': 25, 'part_count': 2, 'absolute': 14}
+        for raw, expected in (
+            ('Example Show S01E14', True),
+            ('Example Show S01E13', False),
+            ('Example Show S01E02', False),
+            ('Example Show S01 Part 1', False),
+            ('Example Show S01 Part 2', True),
+            ('Example Show Part 2 E02', True),
+            ('Example Show Part 2 E01', False),
+            ('Example Show Part 2 E14', True),
+            ('Example Show Part 2 E13', False),
+        ):
+            self.assertEqual(anime_episode_match(raw, (), (), mapping), expected, raw)
+        self.assertTrue(anime_episode_match('Example Show Part 2 - 02', (), (2,), mapping))
+        self.assertFalse(anime_episode_match('Example Show Part 2 - 13', (), (13,), mapping))
+        self.assertTrue(anime_episode_match('02.mkv', (), (2,), mapping, 'Example Show Part 2', pack=False))
+        self.assertFalse(anime_episode_match('01.mkv', (), (1,), mapping, 'Example Show Part 2', pack=False))
+
     def test_numeric_titles(self):
         self.check(series(['24'], 2001, 1, 1), '24.S01E01.1080p', True)
         self.check(series(['1923'], 2022, 1, 1), '1923.2022.S01E01.1080p', True)

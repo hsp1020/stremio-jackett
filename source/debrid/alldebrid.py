@@ -65,12 +65,12 @@ class AllDebrid(BaseDebrid):
             rank = 0
             if 'e' in data["magnets"]["files"][0].keys():
                 for file in data["magnets"]["files"][0]["e"]:
-                    if season_episode_in_filename(file["n"], season, episode):
+                    if season_episode_in_filename(file["n"], season, episode, query.get('anime_mapping'), query.get('release_title')):
                         matching_files.append(file)
                     rank += 1
             else:
                 for file in data["magnets"]["files"]:
-                    if season_episode_in_filename(file["n"], season, episode):
+                    if season_episode_in_filename(file["n"], season, episode, query.get('anime_mapping'), query.get('release_title')):
                         matching_files.append(file)
                     rank += 1
 

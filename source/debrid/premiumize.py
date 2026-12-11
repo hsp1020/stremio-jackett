@@ -104,7 +104,7 @@ class Premiumize(BaseDebrid):
                 matching_files = []
 
                 for file in files:
-                    if season_episode_in_filename(file["name"], season, episode):
+                    if season_episode_in_filename(file["name"], season, episode, query.get('anime_mapping'), query.get('release_title')):
                         matching_files.append(file)
 
                 if len(matching_files) == 0:

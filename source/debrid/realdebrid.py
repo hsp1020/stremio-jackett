@@ -94,6 +94,8 @@ class RealDebrid(BaseDebrid):
         file_name = query.get('file_name')
         season = query['season']
         episode = query['episode']
+        mapping = query.get('anime_mapping')
+        release = query.get('release_title')
         torrent_download = unquote(query["torrent_download"]) if query["torrent_download"] is not None else None
         info_hash = get_info_hash_from_magnet(magnet)
         logger.info(f"RealDebrid get stream link for {stream_type} with hash: {info_hash}")
@@ -107,7 +109,7 @@ class RealDebrid(BaseDebrid):
                 torrent_info = self.get_torrent_info(cached_torrent_ids[0])
             elif stream_type == "series":
                 torrent_info = self.__get_cached_torrent_info(
-                    cached_torrent_ids, file_index, season, episode, file_name
+                    cached_torrent_ids, file_index, season, episode, file_name, mapping, release
                 )
             else:
                 return "Error: Unsupported stream type."
@@ -120,7 +122,7 @@ class RealDebrid(BaseDebrid):
 
             logger.info("Selecting file")
             chosen = self.__select_file(
-                torrent_info, stream_type, file_index, season, episode, file_name
+                torrent_info, stream_type, file_index, season, episode, file_name, mapping, release
             )
             if chosen is None:
                 logger.warning("No matching video file in Real-Debrid torrent %s", info_hash)
@@ -148,7 +150,7 @@ class RealDebrid(BaseDebrid):
             if fresh_torrent_info:
                 torrent_info = fresh_torrent_info
             download_link = self.__find_appropiate_link(
-                torrent_info, links, stream_type, file_index, season, episode, file_name
+                torrent_info, links, stream_type, file_index, season, episode, file_name, mapping, release
             )
         else:
             download_link = links[0]
@@ -185,7 +187,8 @@ class RealDebrid(BaseDebrid):
             str(file_name).replace('\\', '/').rsplit('/', 1)[-1].casefold()
         )
 
-    def __choose_file(self, files, stream_type, file_index, season, episode, file_name):
+    def __choose_file(self, files, stream_type, file_index, season, episode, file_name,
+                      mapping=None, release=None):
         videos = [
             f for f in files if is_video_file(str(f.get('path', '')).lower())
         ]
@@ -212,7 +215,7 @@ class RealDebrid(BaseDebrid):
         if season is not None and episode is not None:
             for f in videos:
                 try:
-                    if season_episode_in_filename(str(f['path']).lower(), season, episode):
+                    if season_episode_in_filename(str(f['path']), season, episode, mapping, release):
                         matches.append(f)
                 except (AttributeError, TypeError, ValueError):
                     continue
@@ -223,6 +226,10 @@ class RealDebrid(BaseDebrid):
             if by_id in matches:
                 return by_id
             return max(matches, key=lambda f: f.get('bytes') or 0)
+
+        if mapping:
+            # Do not bypass mapped episode evidence with an unmatched name or ID.
+            return None
 
         # Known filename from .torrent or provider data is usable even
         # when the episode parser cannot identify an unconventional name.
@@ -247,22 +254,22 @@ class RealDebrid(BaseDebrid):
             return videos[0]
         return None
 
-    def __get_cached_torrent_info(self, cached_ids, file_index, season, episode, file_name=None):
+    def __get_cached_torrent_info(self, cached_ids, file_index, season, episode, file_name=None, mapping=None, release=None):
         candidates = []
         for torrent_id in cached_ids:
             info = self.get_torrent_info(torrent_id)
-            if self.__torrent_contains_file(info, file_index, season, episode, file_name):
+            if self.__torrent_contains_file(info, file_index, season, episode, file_name, mapping, release):
                 if info.get('links'):
                     return info
                 candidates.append(info)
         return max(candidates, key=lambda x: x.get('progress') or 0) if candidates else None
 
-    def __torrent_contains_file(self, torrent_info, file_index, season, episode, file_name=None):
+    def __torrent_contains_file(self, torrent_info, file_index, season, episode, file_name=None, mapping=None, release=None):
         if not torrent_info or 'files' not in torrent_info:
             return False
         selected = [f for f in torrent_info['files'] if f.get('selected') == 1]
         return self.__choose_file(
-            selected, 'series', file_index, season, episode, file_name
+            selected, 'series', file_index, season, episode, file_name, mapping, release
         ) is not None
 
     def __add_magnet_or_torrent(self, magnet, torrent_download=None):
@@ -305,9 +312,9 @@ class RealDebrid(BaseDebrid):
         time.sleep(10)
         return self.get_torrent_info(torrent_info["id"])
 
-    def __select_file(self, torrent_info, stream_type, file_index, season, episode, file_name=None):
+    def __select_file(self, torrent_info, stream_type, file_index, season, episode, file_name=None, mapping=None, release=None):
         file = self.__choose_file(
-            torrent_info.get('files', []), stream_type, file_index, season, episode, file_name
+            torrent_info.get('files', []), stream_type, file_index, season, episode, file_name, mapping, release
         )
         if file is None:
             return None
@@ -317,10 +324,10 @@ class RealDebrid(BaseDebrid):
         return file_id
 
     def __find_appropiate_link(self, torrent_info, links, stream_type,
-                               file_index, season, episode, file_name=None):
+                               file_index, season, episode, file_name=None, mapping=None, release=None):
         selected = [f for f in torrent_info.get('files', []) if f.get('selected') == 1]
         file = self.__choose_file(
-            selected, stream_type, file_index, season, episode, file_name
+            selected, stream_type, file_index, season, episode, file_name, mapping, release
         )
         if file is None:
             return NO_CACHE_VIDEO_URL

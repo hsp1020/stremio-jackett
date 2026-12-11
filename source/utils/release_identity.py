@@ -7,20 +7,20 @@ _YEAR = re.compile(r'(?<![A-Za-z0-9])((?:18|19|20)\d{2})(?![A-Za-z0-9])')
 _YEAR_UNIT = re.compile(r'\s*[년年]')
 _GROUP = re.compile(r'\[([^\[\]]+)\]|\(([^()]+)\)|\{([^{}]+)\}|【([^】]+)】|《([^》]+)》')
 _RELEASE = re.compile(
-    r'(?i)(?<![A-Za-z0-9])(?:S\d{1,2}(?:[ ._-]*E\d{1,3})?|E(?:P)?\d{1,3}'
-    r'|\d{3,4}p|4k|8k|WEB[ ._-]?(?:DL|RIP)|HDTV|Blu[ ._-]?Ray|BDRip|BRRip'
+    r'(?i)(?<![A-Za-z0-9])(?:S\d{1,2}(?:[ ._-]*E\d{1,4})?|E(?:P)?\d{1,4}'
+    r'|\d{3,4}p|\d+k|WEB[ ._-]?(?:DL|RIP)|HDTV|Blu[ ._-]?Ray|BDRip|BRRip'
     r'|DVD(?:Rip)?|REMUX|[xh][ ._-]?26[45]|HEVC|AVC|AV1)(?![A-Za-z0-9])')
 _EXT = re.compile(r'(?i)\.(?:mkv|mp4|avi|rmvb|wmv|mov|ts|tp|m4v|flv|webm|mpg|mpeg)$')
-_BARE = re.compile(r'(?:\s+|[._-])(\d{2,3})\s*$')
-_DASH_EP = re.compile(r'\s*[-–—]\s*(\d{1,3})\s*$')
-_KO_EP = re.compile(r'(?<!\d)\d{1,3}\s*(?:회|화|부)(?!작)')
+_BARE = re.compile(r'(?:\s+|[._-])(\d{2,4})\s*$')
+_DASH_EP = re.compile(r'\s*[-–—]\s*(\d{1,4})\s*$')
+_KO_EP = re.compile(r'(?<!\d)\d{1,4}\s*(?:회|화|부)(?!작)')
 _CONTENT = re.compile(r'(?i)(?<![A-Za-z0-9])(?:O[ ._-]*S[ ._-]*T|soundtrack)(?![A-Za-z0-9])')
 _COMPLETE = re.compile(r'(?i)(?:[\s._-]+(?:complete|batch|pack)|完|완)$')
 _WEB = re.compile(r'(?i)^\s*www\.[\w.-]+\.[a-z]{2,}\s*')
 _NUMBERED = re.compile(r'(\d+)\s*$')
 _SEASON_SUFFIX = re.compile(
     r'(?:season|시즌|シーズン)?([0-9]{1,2})'
-    r'|第([0-9]{1,2}|[一二三四五六七八九十]{1,3})季'
+    r'|第([0-9]{1,2}|[一二三四五六七八九十]{1,4})季'
 )
 _DATE_TOKEN = re.compile(
     r'(?<![A-Za-z0-9])(?:(?P<year>(?:19|20)\d{2})[._-]?'
@@ -44,7 +44,7 @@ _UNSCOPED_DATE = re.compile(
     r'|\d{2}(?:0[1-9]|1[0-2])(?:0[1-9]|[12]\d|3[01]))(?!\d)'
 )
 _UNSCOPED_EPISODE = re.compile(
-    r'[\[(]\s*\d{1,3}(?:v\d+)?\s*[\])]|'
+    r'[\[(]\s*\d{1,4}(?:v\d+)?\s*[\])]|'
     r'第\s*\d{1,4}\s*(?:集|话|話)|'
     r'(?i:episode|ep|시즌|에피소드)\s*[ ._-]*\d+'
 )

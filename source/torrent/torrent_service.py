@@ -549,7 +549,8 @@ class TorrentService:
             else:
                 seasons = result.parsed_data.seasons
                 episodes = result.parsed_data.episodes
-            file_details = self.__find_episode_file(result.files, seasons, episodes)
+            file_details = self.__find_episode_file(result.files, seasons, episodes,
+                getattr(self._media, 'anime_mapping', None), result.raw_title)
             if file_details is not None:
                 result.direct_file_index = file_details["file_index"] - 1
                 result.file_name = file_details["title"]
@@ -635,7 +636,7 @@ class TorrentService:
         }
         return any(filename.lower().endswith(ext) for ext in video_extensions)
 
-    def __find_episode_file(self, file_structure, season, episode):
+    def __find_episode_file(self, file_structure, season, episode, mapping=None, release=None):
         """시리즈 에피소드 파일 찾기"""
         if len(season) == 0 or len(episode) == 0:
             return None
@@ -658,25 +659,13 @@ class TorrentService:
                 if length < 50 * 1024 * 1024:
                     continue
 
-                if not season_episode_in_filename(
-                    file, f"S{int(target_season):02d}", f"E{int(target_episode):02d}"
-                ):
-                    continue
-
                 try:
-                    parsed_file = parse(file)
-
-                    if (
-                        target_season in parsed_file.seasons
-                        and target_episode in parsed_file.episodes
-                    ):
-                        episode_files.append(
-                            {
-                                "file_index": file_index,
-                                "title": file,
-                                "size": length,
-                            }
-                        )
+                    candidate = '/'.join(paths) if mapping else file
+                    if season_episode_in_filename(candidate, target_season, target_episode,
+                                                  mapping, release):
+                        episode_files.append({
+                            "file_index": file_index, "title": file, "size": length
+                        })
                 except Exception as e:
                     self.logger.warning(f"Error parsing filename {file}: {e}")
                     continue

@@ -1,6 +1,7 @@
 import requests
 from concurrent.futures import ThreadPoolExecutor, as_completed
 from metdata.metadata_provider_base import MetadataProvider
+from metdata.anime_mapping import resolve_anime, resolve_imdb
 from models.media import Media
 from models.movie import Movie
 from models.series import Series
@@ -97,7 +98,39 @@ class TMDB(MetadataProvider):
 
                 if full_id: prefix = full_id[0]
 
-            if prefix in ("kitsu", "mal"):
+            if prefix in ("kitsu", "mal", "anilist"):
+                if media_type == "series":
+                    if (len(full_id) != 3 or not all(v.isdigit() and int(v) > 0 for v in full_id[1:])):
+                        return None
+                    mapping = resolve_anime(prefix, int(full_id[1]), int(full_id[2]),
+                                            self.ANIME_MAPPING_HOSTS)
+                    if not mapping:
+                        return None
+                    coords = mapping['primary']
+                    imdb = mapping.get('imdb')
+                    canonical_id = ':'.join(map(str, imdb)) if imdb else id
+                    # TMDB detail/title data must be requested in its own axis.
+                    tmdb_id = mapping.get('tmdb_id')
+                    tmdb_coords = mapping.get('tmdb') or coords
+                    result = None
+                    if imdb and not mapping.get('alternate_parent'):
+                        result = self.__get_tmdb_metadata(canonical_id, list(map(str, imdb)), media_type)
+                    if result is None and tmdb_id:
+                        result = self.__get_tmdb_metadata(canonical_id, ['tmdb', str(tmdb_id),
+                            *map(str, tmdb_coords)], media_type)
+                    if result is None and imdb and mapping.get('alternate_parent'):
+                        result = self.__get_tmdb_metadata(canonical_id, list(map(str, imdb)), media_type)
+                    if result is None and imdb:
+                        fallback_id = self.__get_aiometadata_tmdb_id(imdb[0], media_type)
+                        if fallback_id:
+                            result = self.__get_tmdb_metadata(canonical_id, ['tmdb', fallback_id,
+                                *map(str, tmdb_coords)], media_type)
+                    if result is None and mapping.get('local_title'):
+                        result = Series(id=canonical_id, titles=[self.replace_weird_characters(
+                            mapping['local_title'])], season=f'S{coords[0]:02d}',
+                            episode=f'E{coords[1]:02d}', languages=['en'])
+                    return self.__attach_anime(result, mapping)
+
                 full_id = self.__convert_anime_to_imdb(full_id, media_type)
                 if not full_id:
                     return None
@@ -114,6 +147,19 @@ class TMDB(MetadataProvider):
                     result = self.__get_tmdb_metadata(
                         id, ["tmdb", tmdb_id, *full_id[1:]], media_type
                     )
+
+            if (isinstance(result, Series) and re.fullmatch(r'tt\d+', full_id[0])
+                    and getattr(result, '_is_animation', False) and len(full_id) == 3):
+                try:
+                    mapping = resolve_imdb(full_id[0], int(full_id[1]), int(full_id[2]),
+                                           self.ANIME_MAPPING_HOSTS)
+                except (requests.RequestException, ValueError, TypeError, KeyError, AttributeError) as exc:
+                    self.logger.warning("Optional anime mapping unavailable: %s", type(exc).__name__)
+                    mapping = None
+                if mapping:
+                    result = self.__attach_anime(result, mapping)
+            if hasattr(result, '_is_animation'):
+                del result._is_animation
 
             self.logger.info(
                 f"[PERF][TMDB] get_metadata TOTAL: "
@@ -211,7 +257,7 @@ class TMDB(MetadataProvider):
 
         anime_type = full_id[0]
         anime_id = int(full_id[1])
-        mapping_key = "kitsuId" if anime_type == "kitsu" else "malId"
+        mapping_key = {"kitsu": "kitsuId", "mal": "malId", "anilist": "anilistId"}[anime_type]
         mapping_deadline = time.monotonic() + 12
         for host in self.ANIME_MAPPING_HOSTS:
             remaining = mapping_deadline - time.monotonic()
@@ -258,6 +304,44 @@ class TMDB(MetadataProvider):
 
         self.logger.warning("[ID변환] %s(%s) -> IMDb mapping unavailable", anime_type.upper(), anime_id)
         return None
+
+    def __attach_anime(self, media, mapping):
+        if media is None:
+            return None
+        season, episode = mapping['primary']
+        media.season, media.episode = f'S{season:02d}', f'E{episode:02d}'
+        if mapping.get('absolute') is not None:
+            media.total_episodes = mapping['absolute']
+        # Existing TMDB season-date inference cannot describe a distinct
+        # IMDb series with a different season layout.
+        if mapping.get('alternate_parent'):
+            mapping['parent_titles'] = list(media.titles)
+            media.regular_season_count = None
+            media.season_dates = ()
+            # The parent work's release year is not evidence for the split work.
+            media.year = None
+        media.anime_mapping = mapping
+        if hasattr(media, '_is_animation'):
+            del media._is_animation
+        names = list(zip(media.titles, media.languages))
+        if mapping.get('alternate_parent') and mapping.get('imdb_title'):
+            names.insert(0, (self.replace_weird_characters(mapping['imdb_title']), 'en'))
+        if mapping.get('local_title'):
+            names.append((self.replace_weird_characters(mapping['local_title']), 'en'))
+        names_by_key = {}
+        for title, language in names:
+            if title:
+                names_by_key.setdefault(title.casefold(), (title, language))
+        media.titles = [t for t, _ in names_by_key.values()]
+        media.languages = [l for _, l in names_by_key.values()]
+        if mapping.get('part'):
+            aliases = list(getattr(media, 'alternative_titles', ()))
+            part = mapping['part']
+            for title in media.titles:
+                aliases.extend(f'{title} {marker} {part}' for marker in ('Part', 'Cour', 'Pt'))
+                aliases.extend(f'{title} Season {season} {marker} {part}' for marker in ('Part', 'Cour'))
+            media.alternative_titles = list(dict.fromkeys(aliases))
+        return media
 
     def __get_tmdb_metadata(self, original_id, full_id, media_type):
         if self.config.get('getAllLanguages', None) and self._indexers and len(self._indexers) > 0:
@@ -429,6 +513,8 @@ class TMDB(MetadataProvider):
                                year=(data.get("first_air_date") or "")[:4],
                                season=f"S{current_season:02d}", episode=f"E{current_episode:02d}",
                                languages=final_languages, total_episodes=total_episodes)
+                media._is_animation = (16 in (data.get('genre_ids') or []) or
+                    any(isinstance(g, dict) and g.get('id') == 16 for g in data.get('genres') or []))
                 media.regular_season_count = regular_count
                 media.season_dates = season_dates
 

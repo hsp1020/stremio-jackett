@@ -1,4 +1,6 @@
+import re
 from RTN import parse
+from utils.episode_identity import anime_episode_match, episode_evidence, explicit_seasons
 
 from utils.logger import setup_logger
 
@@ -10,11 +12,26 @@ video_formats = {".mkv", ".mp4", ".avi", ".mov", ".flv", ".wmv", ".webm", ".mpg"
                  ".amv", ".m4p", ".m4v", ".mpg", ".mp2", ".mpeg", ".mpe", ".mpv", ".mpg", ".mpeg", ".m2v", ".m4v",
                  ".svi", ".3gp", ".3g2", ".mxf", ".roq", ".nsv", ".flv", ".f4v", ".f4p", ".f4a", ".f4b"}
 
-def season_episode_in_filename(filename, season, episode):
+def season_episode_in_filename(filename, season, episode, mapping=None, release=None):
     if not is_video_file(filename):
         return False
-    parsed_name = parse(filename)
-    return int(season.replace("S", "")) in parsed_name.seasons and int(episode.replace("E", "")) in parsed_name.episodes
+    basename = filename.replace('\\', '/').rsplit('/', 1)[-1]
+    parsed = parse(basename if mapping else filename)
+    s = int(str(season).replace("S", ""))
+    e = int(str(episode).replace("E", ""))
+    targets = (e, (mapping or {}).get('local'), (mapping or {}).get('absolute'))
+    episodes = episode_evidence(basename, parsed.episodes, targets)
+    seasons = explicit_seasons(basename) or set(parsed.seasons or ())
+    if mapping:
+        if not episodes:
+            bare = re.fullmatch(r'(\d{1,4})(?:v\d+)?\.[A-Za-z0-9]+', basename, re.I)
+            if bare:
+                episodes = {int(bare[1])}
+        scope = ' '.join(v for v in (release, filename.replace('\\', '/').rsplit('/', 1)[0]
+                                     if '/' in filename.replace('\\', '/') else None) if v)
+        decision = anime_episode_match(basename, seasons, episodes, mapping, scope, pack=False)
+        return decision is True
+    return s in seasons and e in episodes
 
 def get_info_hash_from_magnet(magnet: str):
     exact_topic_index = magnet.find("xt=")
@@ -36,4 +53,4 @@ def is_video_file(filename):
     if extension_idx == -1:
         return False
 
-    return filename[extension_idx:] in video_formats
+    return filename[extension_idx:].lower() in video_formats

@@ -188,6 +188,7 @@ def _get_results_impl(config: str, stream_type: str, stream_id: str, request: Re
         diag.emit("METADATA", titles=media.titles, languages=media.languages,
                   year=getattr(media, "year", None), season=getattr(media, "season", None),
                   episode=getattr(media, "episode", None), total_episode=getattr(media, "total_episodes", None),
+                  anime_mapping=getattr(media, "anime_mapping", None),
                   max_results=config['maxResults'], torrenting=config['torrenting'], debrid=config['debrid'])
 
     debrid_service = get_debrid_service(config)

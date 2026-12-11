@@ -24,6 +24,7 @@ from utils.filter.title_exclusion_filter import TitleExclusionFilter
 from utils.logger import setup_logger
 from utils.diagnostics import current_diagnostics, trace
 from utils.release_identity import ReleaseIdentity, normalize
+from utils.episode_identity import explicit_episode_spans, explicit_seasons, episode_evidence, anime_episode_match
 
 logger = setup_logger(__name__)
 quality_order = {"4k": 0, "2160p": 0, "1080p": 1, "720p": 2, "480p": 3}
@@ -82,24 +83,24 @@ KOREAN_BROADCAST_REGEX = re.compile(
     re.IGNORECASE,
 )
 SEASON_EPISODE_PATTERNS = [
-    r'(?:[Ss]\s?\d{1,2}[Ee]\s?\d{1,3})',
-    r'(?:\d{1,2}[Xxх]\d{1,3})',
+    r'(?:[Ss]\s?\d{1,2}[Ee]\s?\d{1,4})',
+    r'(?:\d{1,2}[Xxх]\d{1,4})',
     r'(?:시즌\s*\d+\s*(?:화|회|부)\s*\d+)',
     r'(?:에피소드\s*\d+)',
     r'(?:[Ss]\s?\d{1,2})',
-    r'(?:[Ss]\d{1,2}[ ._-]?\d{2,3})',
+    r'(?:[Ss]\d{1,2}[ ._-]?\d{2,4})',
     r'(?:\b[Ss]easons?\b[ .-]?\d{1,2})',
     r'(?:season\d+)',
     r'(?:시즌\s*\d+)',
     r'(?:\d{1,2}(?:st|nd|rd|th)[ .]?[Ss]eason)',
-    r'(?:[Ee]\s?\d{1,3})',
-    r'(?:[Ee][Pp]?\s?\d{1,3})',
+    r'(?:[Ee]\s?\d{1,4})',
+    r'(?:[Ee][Pp]?\s?\d{1,4})',
     r'(?:[Ee]pisodes?\s*\d+)',
     r'(?:\d+\s*(?:화|회|부))',
-    r'(?:\d{1,3}[ ._-]?(?:of|из|iz)[ ._]?\d{1,3})',
-    r'(?:\[\d{2,3}\])',
-    r'(?:총\s*\d{1,3}\s*(?:부작|화))',
-    r'(?:\d{1,3}\s*부작)',
+    r'(?:\d{1,4}[ ._-]?(?:of|из|iz)[ ._]?\d{1,4})',
+    r'(?:\[\d{2,4}\])',
+    r'(?:총\s*\d{1,4}\s*(?:부작|화))',
+    r'(?:\d{1,4}\s*부작)',
 ]
 BRACKETS = [('{', '}'), ('[', ']'), ('(', ')')]
 
@@ -126,29 +127,22 @@ CHINESE_SEASON_REGEX = re.compile(r'第\s*([0-9]{1,2}|[一二三四五六七八�
 _TEXT_SEASON_REGEX = re.compile(
     r'(?i)(?:시즌|シーズン|(?<![A-Za-z0-9])seasons?)[ ._-]*(\d{1,2})(?!\d)'
 )
-CHINESE_RANGE_REGEX = re.compile(r'\[第\s*(\d{1,3})\s*[-~–—]\s*(\d{1,3})\s*集\s*\]')
-CHINESE_ALL_REGEX = re.compile(r'\[全\s*(\d{1,3})\s*集\s*\]')
-CHINESE_SINGLE_REGEX = re.compile(r'\[第\s*(\d{1,3})\s*集\s*\]')
+CHINESE_RANGE_REGEX = re.compile(r'\[第\s*(\d{1,4})\s*[-~–—]\s*(\d{1,4})\s*集\s*\]')
+CHINESE_ALL_REGEX = re.compile(r'\[全\s*(\d{1,4})\s*集\s*\]')
+CHINESE_SINGLE_REGEX = re.compile(r'\[第\s*(\d{1,4})\s*集\s*\]')
 BRACKET_EPISODE_RANGE_REGEX = re.compile(
-    r'[\[(]\s*(?:第\s*)?(\d{1,3})\s*[-~–—]\s*(\d{1,3})'
+    r'[\[(]\s*(?:第\s*)?(\d{1,4})\s*[-~–—]\s*(\d{1,4})'
     r'(?=\s*(?:[\]),+]|集|话|話|화|회|大结局|大結局))'
 )
 KOREAN_RANGE_REGEXES = (
-    re.compile(r'(?:^|\D)(\d{1,3})\s*(?:회|화|부)\s*[-~]\s*(\d{1,3})\s*(?:회|화|부)'),
-    re.compile(r'(?:^|\D)(\d{1,3})\s*[-~]\s*(\d{1,3})\s*(?:회|화|부)'),
+    re.compile(r'(?:^|\D)(\d{1,4})\s*(?:회|화|부)\s*[-~]\s*(\d{1,4})\s*(?:회|화|부)'),
+    re.compile(r'(?:^|\D)(\d{1,4})\s*[-~]\s*(\d{1,4})\s*(?:회|화|부)'),
 )
-KOREAN_SINGLE_REGEX = re.compile(r'(?<!\d)(\d{1,3})\s*(?:회|화|부)(?!작)')
+KOREAN_SINGLE_REGEX = re.compile(r'(?<!\d)(\d{1,4})\s*(?:회|화|부)(?!작)')
 FULL_SERIES_REGEXES = (
-    re.compile(r'총\s*(\d{1,3})\s*부작'),
-    re.compile(r'총\s*(\d{1,3})\s*화'),
-    re.compile(r'(\d{1,3})\s*부작'),
-)
-EPISODE_RANGE_REGEXES = (
-    re.compile(r'(?:e|ep)(\d{1,3})\s*[-~]\s*(?:e|ep)?(\d{1,3})', re.IGNORECASE),
-    re.compile(r's\d+e(\d{1,3})\s*[-~]\s*e?(\d{1,3})', re.IGNORECASE),
-)
-EPISODE_LIST_REGEX = re.compile(
-    r'(?:e|ep)(\d{1,3})((?:\s*,\s*\d{1,3})+)', re.IGNORECASE
+    re.compile(r'총\s*(\d{1,4})\s*부작'),
+    re.compile(r'총\s*(\d{1,4})\s*화'),
+    re.compile(r'(\d{1,4})\s*부작'),
 )
 
 def sort_quality(item):
@@ -204,22 +198,26 @@ def chinese_to_arabic(cn_str: str) -> Optional[int]:
         return cn_nums.get(cn_str[0], 0) * 10 + cn_nums.get(cn_str[2], 0)
     return None
 
-def _episodes_from_title(raw_title):
+def _episodes_from_title(raw_title, targets=()):
     """Extract additional episodes without changing the RTN parser's values."""
     raw_title = normalize(raw_title)
     episodes = set()
+    def add_range(start, end):
+        if 1 <= start <= end <= 9999:
+            episodes.update((start, end))
+            episodes.update(n for n in targets if n is not None and start <= n <= end)
     range_match = CHINESE_RANGE_REGEX.search(raw_title)
     if range_match:
         start, end = map(int, range_match.groups())
-        if 1 <= start <= end <= 1000:
-            episodes.update(range(start, end + 1))
+        if 1 <= start <= end <= 9999:
+            add_range(start, end)
     for match in BRACKET_EPISODE_RANGE_REGEX.finditer(raw_title):
         start, end = map(int, match.groups())
-        if 1 <= start <= end <= 1000:
-            episodes.update(range(start, end + 1))
+        if 1 <= start <= end <= 9999:
+            add_range(start, end)
     total_match = CHINESE_ALL_REGEX.search(raw_title)
     if total_match:
-        episodes.update(range(1, int(total_match.group(1)) + 1))
+        add_range(1, int(total_match.group(1)))
     single_match = CHINESE_SINGLE_REGEX.search(raw_title)
     if single_match and not range_match:
         episodes.add(int(single_match.group(1)))
@@ -229,26 +227,19 @@ def _episodes_from_title(raw_title):
         match = pattern.search(without_years)
         if match:
             start, end = map(int, match.groups())
-            if 1 <= start <= end <= 1000:
-                episodes.update(range(start, end + 1))
+            if 1 <= start <= end <= 9999:
+                add_range(start, end)
     for value in KOREAN_SINGLE_REGEX.findall(without_years):
         number = int(value)
-        if 1 <= number <= 1000:
+        if 1 <= number <= 9999:
             episodes.add(number)
     for pattern in FULL_SERIES_REGEXES:
         match = pattern.search(raw_title)
         if match:
-            episodes.update(range(1, int(match.group(1)) + 1))
+            add_range(1, int(match.group(1)))
             break
-    for pattern in EPISODE_RANGE_REGEXES:
-        match = pattern.search(raw_title)
-        if match:
-            start, end = map(int, match.groups())
-            episodes.update(range(start, end + 1))
-
-    for match in EPISODE_LIST_REGEX.finditer(raw_title):
-        episodes.add(int(match.group(1)))
-        episodes.update(int(value) for value in re.findall(r'\d{1,3}', match.group(2)))
+    for _, first, last in explicit_episode_spans(raw_title):
+        add_range(first, last)
     return episodes
 
 _SHADOW_SEASON_RANGE_REGEX = re.compile(
@@ -257,16 +248,6 @@ _SHADOW_SEASON_RANGE_REGEX = re.compile(
 
 _SHADOW_SEASON_TOKEN_REGEX = re.compile(
     r'(?i)(?<![A-Za-z0-9])S(\d{1,2})(?!\d)'
-)
-
-_SHADOW_SEASON_EPISODE_REGEX = re.compile(
-    r'(?i)(?<![A-Za-z0-9])S(\d{1,2})[ ._-]*(?:EP|E|Episode)[ ._-]*'
-    r'(\d{1,3})(?:\s*[-~–—]\s*(?:(?:EP|E|Episode)[ ._-]*)?(\d{1,3}))?(?!\d)'
-)
-
-_SHADOW_EPISODE_REGEX = re.compile(
-    r'(?i)(?<![A-Za-z0-9])(?:EP|E|Episode)[ ._-]*(\d{1,3})'
-    r'(?:\s*[-~–—]\s*(?:(?:EP|E|Episode)[ ._-]*)?(\d{1,3}))?(?!\d)'
 )
 
 def _shadow_expand_range(start, end, maximum=1000):
@@ -324,33 +305,24 @@ def _shadow_explicit_episode_mismatch(
         in _SHADOW_SEASON_TOKEN_REGEX.findall(raw_title)
     )
 
-    for match in _SHADOW_SEASON_EPISODE_REGEX.finditer(raw_title):
-        start_episode = int(match.group(2))
-        end_episode = match.group(3)
+    spans = explicit_episode_spans(raw_title)
+    for explicit_season, first, last in spans:
+        if explicit_season is not None:
+            seasons.add(explicit_season)
+        episodes.update((first, last))
+        if total_episode is not None and first <= total_episode <= last:
+            episodes.add(total_episode)
 
-        if end_episode is None:
-            episodes.add(start_episode)
-        else:
-            episodes.update(
-                _shadow_expand_range(
-                    start_episode,
-                    end_episode,
-                )
-            )
-
-    for match in _SHADOW_EPISODE_REGEX.finditer(raw_title):
-        start_episode = int(match.group(1))
-        end_episode = match.group(2)
-
-        if end_episode is None:
-            episodes.add(start_episode)
-        else:
-            episodes.update(
-                _shadow_expand_range(
-                    start_episode,
-                    end_episode,
-                )
-            )
+    # The explicit token parser and final episode filter use the same
+    # numeric evidence. A verified different episode need not reach RTN.
+    if spans and not any(first <= requested_episode <= last or
+                         (requested_season > 0 and total_episode is not None and
+                          first <= total_episode <= last)
+                         for _, first, last in spans):
+        if audit_item is not None:
+            trace('REJECT_PREFILTER', audit_item, reason='EXPLICIT_EPISODE_MISMATCH',
+                  requested_season=requested_season, requested_episode=requested_episode)
+        return True
 
     if not seasons:
         return False
@@ -403,10 +375,10 @@ def _shadow_result_key(item):
     return f'title:{getattr(item, "raw_title", "")}'
 
 def _matches_requested_episode(item, season, episode, total_episode, extra_episodes,
-                               override=False, identity=None, effective_seasons=None):
+                               override=False, identity=None, effective_seasons=None, episode_values=None):
     parsed_seasons = (item.parsed_data.seasons or []
                       if effective_seasons is None else effective_seasons)
-    parsed_episodes = item.parsed_data.episodes or []
+    parsed_episodes = (item.parsed_data.episodes or []) if episode_values is None else episode_values
 
     if override:
         return not (parsed_episodes or extra_episodes) or (
@@ -454,19 +426,46 @@ def filter_out_non_matching(items, season, episode, media: Optional[Media] = Non
                     existing = set(getattr(item.parsed_data, 'seasons', []))
                     existing.add(season_value)
                     item.parsed_data.seasons = list(existing)
-            extra_episodes = _episodes_from_title(raw_title)
-            if identity is not None and not extra_episodes and not item.parsed_data.episodes:
+            mapping = getattr(media, 'anime_mapping', None)
+            targets = (requested_episode, total_episode, (mapping or {}).get('local'),
+                       (mapping or {}).get('absolute'))
+            spans = explicit_episode_spans(raw_title)
+            parsed_values = episode_evidence(raw_title, item.parsed_data.episodes, targets, spans)
+            extra_episodes = set() if spans else _episodes_from_title(raw_title, targets)
+            if identity is not None and not extra_episodes and not parsed_values:
                 bare = identity.bare_episode(raw_title)
                 if bare is not None:
                     extra_episodes.add(bare)
+            if mapping:
+                decision = anime_episode_match(raw_title, item.parsed_data.seasons,
+                                               parsed_values | extra_episodes, mapping, spans=spans)
+                if decision is not None:
+                    if decision:
+                        # Keep the existing date evidence for unscoped
+                        # local episode numbering across regular seasons.
+                        if (identity is not None and not explicit_seasons(raw_title)
+                                and not item.parsed_data.seasons and not mapping.get('part')
+                                and requested_episode in parsed_values | extra_episodes
+                                and requested_episode != mapping.get('absolute')):
+                            detected = identity.date_season(raw_title)
+                            if detected is not None and detected != requested_season:
+                                if diag is not None:
+                                    diag.emit('REJECT_EPISODE', item, reason='DATE_SEASON_MISMATCH',
+                                              requested_season=requested_season, detected_season=detected)
+                                continue
+                        filtered_items.append(item)
+                    elif diag is not None:
+                        diag.emit("REJECT_EPISODE", item, reason="ANIME_COORDINATE_MISMATCH",
+                                  requested_season=requested_season, requested_episode=requested_episode)
+                    continue
             override = bool(overrides is not None and raw_title in overrides)
             if (not override and identity is not None
                     and item.parsed_data.seasons and requested_season not in item.parsed_data.seasons):
                 override = identity.season_override(raw_title, set(item.parsed_data.seasons), requested_season)
                 if override and overrides is not None:
                     overrides.add(raw_title)
-            parsed_seasons = set(item.parsed_data.seasons or [])
-            parsed_episodes = item.parsed_data.episodes or []
+            parsed_seasons = explicit_seasons(raw_title) or set(item.parsed_data.seasons or [])
+            parsed_episodes = parsed_values
             effective_seasons = parsed_seasons
             inferred = None
             if identity is not None and not override:
@@ -500,7 +499,7 @@ def filter_out_non_matching(items, season, episode, media: Optional[Media] = Non
 
             if _matches_requested_episode(
                 item, requested_season, requested_episode, total_episode, extra_episodes,
-                override, identity, effective_seasons
+                override, identity, effective_seasons, parsed_values
             ):
                 cumulative = (requested_season > 0 and total_episode is not None
                               and total_episode != requested_episode
@@ -1416,14 +1415,16 @@ def filter_items(items, media, config, prefetch_callback=None, rtn_prewarm=None)
                 '',
             )
 
-            if _shadow_explicit_episode_mismatch(
+            mapping = getattr(media, 'anime_mapping', None)
+            if (anime_episode_match(raw_title, (), (), mapping) is False if mapping
+                    else _shadow_explicit_episode_mismatch(
                 raw_title,
                 requested_season,
                 requested_episode,
                 total_episode,
                 audit_item=item if diag is not None else None,
                 season_override=check_override,
-            ):
+            )):
                 shadow_rejected_titles.add(
                     raw_title
                 )

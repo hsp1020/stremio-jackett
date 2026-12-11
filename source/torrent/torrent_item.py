@@ -33,7 +33,7 @@ class TorrentItem:
         self.parsed_data = parsed_data  # Ranked result
 
     def to_debrid_stream_query(self, media: Media) -> dict:
-        return {
+        query = {
             "magnet": self.magnet,
             "type": self.type,
             "file_index": self.file_index,
@@ -42,3 +42,8 @@ class TorrentItem:
             "episode": media.episode if isinstance(media, Series) else None,
             "torrent_download": quote(self.torrent_download) if self.torrent_download is not None else None
         }
+        mapping = getattr(media, "anime_mapping", None)
+        if mapping:
+            query["anime_mapping"] = mapping
+            query["release_title"] = self.raw_title
+        return query

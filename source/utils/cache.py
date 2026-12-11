@@ -14,7 +14,11 @@ def search_cache(media):
     logger.info("Searching for cached " + media.type + " results")
     url = CACHER_URL + "getResult/" + media.type + "/"
 
+    mapping = getattr(media, 'anime_mapping', None)
+    if mapping and not mapping.get('imdb'):
+        return []
     cache_search = media.__dict__.copy()
+    cache_search.pop('anime_mapping', None)
     # Internal comparison metadata is not part of the external cache protocol.
     cache_search.pop('alternative_titles', None)
     cache_search.pop('regular_season_count', None)
@@ -32,6 +36,9 @@ def search_cache(media):
     return []
 
 def cache_results(torrents: List[TorrentItem], media):
+    mapping = getattr(media, "anime_mapping", None)
+    if mapping and not mapping.get("imdb"):
+        return
     if os.getenv("NODE_ENV") == "development":
         return
 

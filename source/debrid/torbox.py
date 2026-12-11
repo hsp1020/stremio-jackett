@@ -130,7 +130,7 @@ class TorBox(BaseDebrid):
             files = files["files"]
             matching_files = [
                 (index, file) for index, file in enumerate(files)
-                if season_episode_in_filename(file["name"], season, episode)
+                if season_episode_in_filename(file["name"], season, episode, query.get('anime_mapping'), query.get('release_title'))
             ]
             if matching_files:
                 selected_index, selected_file = max(
