@@ -158,9 +158,8 @@ class TMDB(MetadataProvider):
                     mapping = None
                 if mapping:
                     result = self.__attach_anime(result, mapping)
-            if hasattr(result, '_is_animation'):
-                del result._is_animation
-
+            # Retain the existing genre flag for search formatting when
+            # no anime crosswalk is available (e.g. an unmapped IMDb/TMDB ID).
             self.logger.info(
                 f"[PERF][TMDB] get_metadata TOTAL: "
                 f"{time.perf_counter() - perf_metadata_start:.3f}s / "

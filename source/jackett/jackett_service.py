@@ -635,6 +635,7 @@ class JackettService:
         imdb_only = has_imdb_search_capability and (english_index is None or not supports_query)
 
         mapping = getattr(series, 'anime_mapping', None)
+        is_anime = bool(mapping or getattr(series, '_is_animation', False))
         season = f"{int(series.season.replace('S', '')):02d}"
         episode = f"{int(series.episode.replace('E', '')):02d}"
 
@@ -707,15 +708,16 @@ class JackettService:
             'season' in tv_search_capabilities
         )
 
-        def create_episode_params(base_params, title, suffix):
+        def create_episode_params(base_params, title, suffix, coordinates=None):
             if supports_structured_episode_search:
                 params = create_params(
                     base_params,
                     title,
                     '',
                 )
-                params['season'] = int(season)
-                params['ep'] = int(episode)
+                s, e = coordinates if coordinates is not None else (season, episode)
+                params['season'] = int(s)
+                params['ep'] = int(e)
                 return params
 
             return create_params(
@@ -724,14 +726,14 @@ class JackettService:
                 suffix,
             )
 
-        def create_season_params(base_params, title, suffix):
+        def create_season_params(base_params, title, suffix, season_number=None):
             if supports_structured_season_search:
                 params = create_params(
                     base_params,
                     title,
                     '',
                 )
-                params['season'] = int(season)
+                params['season'] = int(season if season_number is None else season_number)
                 return params
 
             return create_params(
@@ -777,8 +779,8 @@ class JackettService:
                     if tvdb:
                         s, e = tvdb
                         all_search_tasks.extend((
-                            (create_params(text_base, title, f"S{s:02d}E{e:02d}"), f"AnimeParent-{lang}"),
-                            (create_params(text_base, title, f"S{s:02d}"), f"AnimeParentSeason-{lang}"),
+                            (create_episode_params(text_base, title, f"S{s:02d}E{e:02d}", (s, e)), f"AnimeParent-{lang}"),
+                            (create_season_params(text_base, title, f"S{s:02d}", s), f"AnimeParentSeason-{lang}"),
                         ))
                     continue
                 if role == 'local':
@@ -787,28 +789,28 @@ class JackettService:
                         all_search_tasks.append((create_params(text_base, title,
                             f"E{local:02d}"), f"AnimeLocal-{lang}"))
                         if anime_local_s01(title, mapping, role):
-                            all_search_tasks.append((create_params(text_base, title,
-                                f"S01E{local:02d}"), f"AnimeLocalS01-{lang}"))
-                        if (mapping.get('imdb') and local == int(episode)
-                                and int(season) != 1 and anime_local_s01(title, mapping, role)):
-                            all_search_tasks.append((create_params(text_base, title,
-                                f"S{season}E{episode}"), f"AnimeLocalIMDb-{lang}"))
+                            all_search_tasks.append((create_episode_params(text_base, title,
+                                f"S01E{local:02d}", (1, local)), f"AnimeLocalS01-{lang}"))
+                            if mapping.get('imdb') and local == int(episode) and int(season) != 1:
+                                all_search_tasks.append((create_episode_params(text_base, title,
+                                    f"S{season}E{episode}"), f"AnimeLocalIMDb-{lang}"))
                     all_search_tasks.append((create_params(text_base, title, ''), f"Title-{lang}"))
                     continue
                 if anime_local_s01(title, mapping, role):
-                    all_search_tasks.append((create_params(text_base, title,
-                        f"S01E{mapping['local']:02d}"), f"AnimeLocalS01-{lang}"))
+                    local = mapping['local']
+                    all_search_tasks.append((create_episode_params(text_base, title,
+                        f"S01E{local:02d}", (1, local)), f"AnimeLocalS01-{lang}"))
                 tvdb = mapping.get('tvdb')
                 if (not mapping.get('alternate_parent') and tvdb
                         and tuple(tvdb) != (int(season), int(episode))
                         and tvdb[0] != int(season)):
                     s,e = tvdb
                     all_search_tasks.extend((
-                        (create_params(text_base, title, f"S{s:02d}E{e:02d}"), f"AnimeTVDB-{lang}"),
-                        (create_params(text_base, title, f"S{s:02d}"), f"AnimeTVDBSeason-{lang}"),
+                        (create_episode_params(text_base, title, f"S{s:02d}E{e:02d}", (s, e)), f"AnimeTVDB-{lang}"),
+                        (create_season_params(text_base, title, f"S{s:02d}", s), f"AnimeTVDBSeason-{lang}"),
                     ))
 
-            if lang == self.LANGUAGE_KOREAN:
+            if lang == self.LANGUAGE_KOREAN and not is_anime:
                 if int(season) >= 2:
                     params_episode = create_episode_params(
                         base_params,
@@ -817,15 +819,14 @@ class JackettService:
                     )
                     all_search_tasks.append((params_episode, f"Episode-{lang}"))
 
-                    if not mapping:
-                        params_episode_no_season = create_params(
-                            base_params,
-                            titles[index],
-                            f"e{episode}",
-                        )
-                        all_search_tasks.append(
-                            (params_episode_no_season, f"Episode-NoSeason-{lang}")
-                        )
+                    params_episode_no_season = create_params(
+                        base_params,
+                        titles[index],
+                        f"e{episode}",
+                    )
+                    all_search_tasks.append(
+                        (params_episode_no_season, f"Episode-NoSeason-{lang}")
+                    )
                 else:
                     params_episode = create_episode_params(
                         base_params,
@@ -854,7 +855,7 @@ class JackettService:
                 and series.total_episodes
                 and (not mapping or mapping.get('absolute') is not None)
             ):
-                if lang == self.LANGUAGE_KOREAN:
+                if lang == self.LANGUAGE_KOREAN and not is_anime:
                     total_suffix = f"e{int(series.total_episodes):02d}"
                 else:
                     total_suffix = f"E{int(series.total_episodes):02d}"
@@ -869,8 +870,8 @@ class JackettService:
                 )
                 all_search_tasks.append((params_total, f"TotalEpisodes-{lang}"))
 
-            if int(season) >= 2 or lang != self.LANGUAGE_KOREAN:
-                season_suffix = f"{int(season)}" if lang == self.LANGUAGE_KOREAN else f"S{season}"
+            if int(season) >= 2 or lang != self.LANGUAGE_KOREAN or is_anime:
+                season_suffix = f"{int(season)}" if lang == self.LANGUAGE_KOREAN and not is_anime else f"S{season}"
                 params_season = create_season_params(
                     base_params, titles[index], season_suffix,
                 )
