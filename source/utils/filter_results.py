@@ -399,7 +399,8 @@ def _shadow_result_key(item):
 
     return f'title:{getattr(item, "raw_title", "")}'
 
-def _matches_requested_episode(item, season, episode, total_episode, extra_episodes, override=False):
+def _matches_requested_episode(item, season, episode, total_episode, extra_episodes,
+                               override=False, identity=None):
     parsed_seasons = item.parsed_data.seasons or []
     parsed_episodes = item.parsed_data.episodes or []
 
@@ -413,7 +414,12 @@ def _matches_requested_episode(item, season, episode, total_episode, extra_episo
         and (total_episode in parsed_episodes or total_episode in extra_episodes)):
         return True
     if not parsed_seasons and not parsed_episodes and not extra_episodes:
-        return season == 1 and episode == 1
+        return season == 1 and (
+            episode == 1 or (
+                identity is not None
+                and identity.is_unnumbered_season_candidate(item.raw_title, item.parsed_data)
+            )
+        )
     if not parsed_seasons:
         return episode in parsed_episodes or episode in extra_episodes
     if not parsed_episodes and not extra_episodes:
@@ -455,9 +461,15 @@ def filter_out_non_matching(items, season, episode, media: Optional[Media] = Non
                 if override and overrides is not None:
                     overrides.add(raw_title)
             if _matches_requested_episode(
-                item, requested_season, requested_episode, total_episode, extra_episodes, override
+                item, requested_season, requested_episode, total_episode, extra_episodes,
+                override, identity
             ):
                 filtered_items.append(item)
+                if (diag is not None and requested_episode != 1 and not override
+                        and not item.parsed_data.seasons and not item.parsed_data.episodes
+                        and not extra_episodes):
+                    diag.emit("ACCEPT_UNNUMBERED_SEASON", item, requested_season=requested_season,
+                              requested_episode=requested_episode)
             elif diag is not None:
                 diag.emit("REJECT_EPISODE", item, requested_season=requested_season,
                           requested_episode=requested_episode, total_episode=total_episode,

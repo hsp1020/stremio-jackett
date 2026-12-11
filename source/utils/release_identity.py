@@ -19,6 +19,26 @@ _WEB = re.compile(r'(?i)^\s*www\.[\w.-]+\.[a-z]{2,}\s*')
 _NUMBERED = re.compile(r'(\d+)\s*$')
 
 
+
+# Do not infer a whole season from an explicitly scoped extra or dated release.
+_UNSCOPED_EXTRA = re.compile(
+    r'(?i)(?<![A-Za-z0-9])(?:specials?|extras?|bonus|ova|oad|ona|trailer|teaser|'
+    r'preview|recap|highlights?|interview|behind[ ._-]*the[ ._-]*scenes|'
+    r'clips?|sample|ncop|nced|(?:part|vol(?:ume)?|disc|disk|cd)[ ._-]*\d+)'
+    r'(?![A-Za-z0-9])|특별편|특집|스페셜|스폐셜|예고편|하이라이트|메이킹|'
+    r'인터뷰|비하인드|번외|외전|特别篇|特別篇|番外|花絮|预告|預告|特典|総集編|特別編'
+)
+_UNSCOPED_DATE = re.compile(
+    r'(?<!\d)(?:(?:19|20)\d{2}[ ._-]?(?:0[1-9]|1[0-2])[ ._-]?(?:0[1-9]|[12]\d|3[01])'
+    r'|\d{2}(?:0[1-9]|1[0-2])(?:0[1-9]|[12]\d|3[01]))(?!\d)'
+)
+_UNSCOPED_EPISODE = re.compile(
+    r'[\[(]\s*\d{1,3}(?:v\d+)?\s*[\])]|'
+    r'第\s*\d{1,4}\s*(?:集|话|話)|'
+    r'(?i:episode|ep|시즌|에피소드)\s*[ ._-]*\d+'
+)
+
+
 def normalize(value):
     return unicodedata.normalize('NFKC', value)
 
@@ -143,6 +163,20 @@ class ReleaseIdentity:
         if core in self.keys or (not core and bracket):
             return True
         return any(core.startswith(k) and core[len(k):] in self.keys for k in self.keys)
+
+    def is_unnumbered_season_candidate(self, raw, parsed=None):
+        # Extend only the old no-season/no-episode fallback.
+        if self.regular_count != 1:
+            return False
+        core, bracket = self.core(raw, parsed)
+        if not self.matches_exact(core, bracket):
+            return False
+        value = normalize(raw).strip()
+        if title_key(value) in self.keys:
+            return True
+        return not (_EXT.search(value) or _CONTENT.search(value)
+                    or _UNSCOPED_EXTRA.search(value) or _UNSCOPED_DATE.search(value)
+                    or _UNSCOPED_EPISODE.search(value))
 
     def contradicts_title(self, core):
         # Preserve the established fuzzy fallback for unstructured releases.

@@ -100,6 +100,43 @@ class ReleaseFilterTests(unittest.TestCase):
             self.check(series(['The Apothecary Diaries'], 2023, 1, episode),
                        f'[SubsPlease] The Apothecary Diaries - {episode:02d} (1080p).mkv', True)
 
+    def test_unnumbered_single_season_candidates(self):
+        media = series(HK2, 2009, 1, 6, 6, ['High Kick 2'], 1)
+        for raw, expected in (
+            ('High Kick Through The Roof 720p', True),
+            ('지붕뚫고 하이킥.HDTV.XviD-Ental', True),
+            ('지붕뚫고하이킥(完)', True),
+            ('지붕뚫고 하이킥', True),
+            ('[MBC] 지붕뚫고 하이킥', True),
+            ('지붕뚫고 하이킥 (월-금)', True),
+            ('High Kick 2', True),
+            ('지붕뚫고 하이킥 44회.avi', False),
+            ('지붕뚫고 하이킥 [1 ~ 5]', False),
+            ('지붕뚫고 하이킥 [6 ~ 10]', True),
+            ('지붕뚫고하이킥HDTV.X264.720p(스폐셜)', False),
+            ('High Kick Through the Roof (20100315)', False),
+            ('지붕뚫고 하이킥 뿌잉뿌잉.avi', False),
+            ('지붕뚫고 하이킥.avi', False),
+            ('지붕뚫고 하이킥 OST', False),
+            ('(High kick Through The Roof) Part 2.zip', False),
+            ('High Kick Through The Roof 2015', False),
+            ('High Kick 3', False),
+            ('High Kick Through The Roof S00E06', False),
+            (PACK, True),
+        ):
+            with self.subTest(raw=raw):
+                self.check(media, raw, expected)
+        for count in (None, 2):
+            self.check(series(HK2, 2009, 1, 6, 6, count=count),
+                       '지붕뚫고 하이킥', False)
+            self.check(series(HK2, 2009, 1, 1, 1, count=count),
+                       '지붕뚫고 하이킥', True)
+        self.check(series(HK2, 2009, 0, 6, count=1), '지붕뚫고 하이킥', False)
+        self.check(series(HK2, 2009, 2, 6, count=1), '지붕뚫고 하이킥', False)
+        self.check(media, 'Unrelated Series', False, imdb=True)
+        self.check(series(HK2, 2009, 2, 6, 31, count=2),
+                   'High.Kick.Through.The.Roof.S01E31.720p', True)
+
     def test_numeric_titles(self):
         self.check(series(['24'], 2001, 1, 1), '24.S01E01.1080p', True)
         self.check(series(['1923'], 2022, 1, 1), '1923.2022.S01E01.1080p', True)
