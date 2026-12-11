@@ -5,12 +5,17 @@ from collections import OrderedDict
 from concurrent.futures import Future, ThreadPoolExecutor
 from threading import Lock
 import requests
+from utils.logger import setup_logger
+from utils.diagnostics import trace
+
+logger = setup_logger(__name__)
 
 _KITSU = 'https://anime-kitsu.strem.fun/meta/series'
 _cache = OrderedDict()
 _flights = {}
 _lock = Lock()
 _TTL = 3600
+_KITSU_FAILURE_TTL = 30
 _LIMIT = 128
 
 def integer(v, minimum=0):
@@ -43,12 +48,16 @@ def _shared(key, fetch):
     try:
         value = fetch()
         return value
-    except (requests.RequestException, ValueError, TypeError, KeyError, AttributeError):
+    except (requests.RequestException, ValueError, TypeError, KeyError, AttributeError) as exc:
+        response = getattr(exc, 'response', None)
+        logger.warning('[ANIME_MAPPING] %s %s failed: %s HTTP=%s', key[0], key[-1],
+                       type(exc).__name__, getattr(response, 'status_code', None))
         return None
     finally:
         with _lock:
-            if value is not None:
-                _cache[key] = (time.monotonic() + _TTL, value)
+            if value is not None or key[0] == 'kitsu':
+                ttl = _TTL if value is not None else _KITSU_FAILURE_TTL
+                _cache[key] = (time.monotonic() + ttl, value)
                 while len(_cache) > _LIMIT:
                     _cache.popitem(last=False)
             _flights.pop(key, None)
@@ -72,8 +81,12 @@ def aio_mapping(key, value, hosts):
                 if root.get('success') is not True or str(ids.get(key)) != str(value):
                     continue
                 return {k: data.get(k) for k in
-                        ('mappings', 'imdb', 'tmdb', 'tvdb', 'episodeMappings')}
-            except (requests.RequestException, ValueError, TypeError, KeyError, AttributeError):
+                        ('mappings', 'imdb', 'tmdb', 'tvdb', 'episodeMappings', 'title', 'type')}
+            except (requests.RequestException, ValueError, TypeError, KeyError, AttributeError) as exc:
+                response = getattr(exc, 'response', None)
+                logger.debug('[ANIME_MAPPING] AIO %s %s host=%s failed: %s HTTP=%s',
+                             key, value, host, type(exc).__name__,
+                             getattr(response, 'status_code', None))
                 continue
         return None
     return _shared(('aio', key, str(value)), fetch)
@@ -183,7 +196,32 @@ def provider_coordinate(data, axis, local):
     # its beginning; do not synthesize an offset on an absolute axis.
     return (season, (start or 1)+local-1)
 
-def _build(data, kid, local, row, reverse, name=None, requested=None):
+def _aio_imdb_offset(data, local):
+    """Use only the explicit IMDb axis when the available mapping is linear.
+    Other provider coordinates are guards, not substitutes for IMDb."""
+    imdb = data.get('imdb') or {}
+    iid = imdb_id(imdb.get('id'))
+    season = integer(imdb.get('seasonNumber'), 1)
+    tvdb = data.get('tvdb') or {}
+    tmdb = data.get('tmdb') or {}
+    if (not iid or season is None or data.get('episodeMappings')
+            or imdb.get('nonImdbEpisodes')
+            or tvdb.get('absoluteOrder') is not False):
+        return None
+    start = integer(imdb.get('fromEpisode'), 1)
+    if start is None:
+        # Missing start is not universally episode one. Only infer it for
+        # a regular TV work whose concrete provider seasons agree.
+        if (imdb.get('fromEpisode') is not None or data.get('type') != 'TV'
+                or integer(tvdb.get('seasonNumber'), 1) != season
+                or integer(tmdb.get('seasonNumber'), 1) != season
+                or tvdb.get('fromEpisode') not in (None, 1)
+                or tmdb.get('fromEpisode') not in (None, 1)):
+            return None
+        start = 1
+    return (iid, season, start + local - 1)
+
+def _build(data, kid, local, row, reverse, name=None, requested=None, allow_offset=False):
     ids = data.get('mappings') or {}
     imdb = data.get('imdb') or {}
     expected = imdb_id(imdb.get('id'))
@@ -201,11 +239,20 @@ def _build(data, kid, local, row, reverse, name=None, requested=None):
     if excluded and exact:
         # Exact per-episode mapping takes precedence over a conflicting hint.
         excluded = False
+    source = 'imdb_request' if requested else 'kitsu_exact' if exact else None
+    if not exact and not excluded and allow_offset and row is None:
+        exact = _aio_imdb_offset(data, local)
+        if exact:
+            source = 'aio_offset'
+    if not exact and not name:
+        title = data.get('title')
+        if isinstance(title, str) and title.strip():
+            name = title.strip()
     tmdb = provider_coordinate(data, 'tmdb', local)
     tvdb = provider_coordinate(data, 'tvdb', local)
     # If a video exists without an IMDb coordinate, never invent a
     # parent-series mapping from a single offset. Keep local search only.
-    if not exact and (not row or not name):
+    if not exact and not name:
         return None
     primary = exact[1:] if exact else (1, local)
     parent_id = imdb_id(ids.get('imdbId'))
@@ -216,6 +263,7 @@ def _build(data, kid, local, row, reverse, name=None, requested=None):
                           integer(ids.get('themoviedbId'), 1)) if exact else None,
               'imdb_title': (reverse or {}).get('name') or imdb.get('title'),
               'local_title': name, 'excluded': excluded, 'local_only': not bool(exact),
+              'source': source or 'local_only',
               'alternate_parent': bool(exact and parent_id and parent_id != exact[0])}
     if exact:
         result.update(_part_scope(reverse, kid, exact[1], exact[2]))
@@ -251,7 +299,20 @@ def resolve_anime(prefix, value, local, hosts):
         reverse = None
     if row and row[2] and imdb_id((data.get('imdb') or {}).get('id')) not in (None, row[2]):
         data = {}
-    return _build(data, kid, local, row, reverse, (forward or {}).get('name'))
+    result = _build(data, kid, local, row, reverse, (forward or {}).get('name'),
+                    allow_offset=forward is None and reverse is None)
+    trace('ANIME_MAPPING', kitsu_id=kid, local_episode=local,
+          aio_available=bool(data), kitsu_forward=forward is not None,
+          kitsu_reverse=reverse is not None,
+          source=(result or {}).get('source'), imdb=(result or {}).get('imdb'),
+          tmdb=(result or {}).get('tmdb'), tvdb=(result or {}).get('tvdb'),
+          excluded=(result or {}).get('excluded'))
+    if result and result.get('source') == 'aio_offset':
+        logger.info('[ANIME_MAPPING] Kitsu unavailable; AIO IMDb fallback kitsu:%s:%s -> %s',
+                    kid, local, ':'.join(map(str, result['imdb'])))
+    elif not result:
+        logger.warning('[ANIME_MAPPING] No usable mapping for kitsu:%s:%s', kid, local)
+    return result
 
 def resolve_imdb(iid, season, episode, hosts):
     reverse = kitsu_mapping(iid)

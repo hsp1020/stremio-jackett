@@ -160,6 +160,58 @@ finally:
     with anime_lock:
         anime_cache.clear()
 
+
+# Kitsu can return HTTP 403 from the deployment host while AIO is healthy.
+# Exercise the actual resolver and the TMDB routing, not a mocked resolver.
+from requests import HTTPError, Response
+from metdata.anime_mapping import _aio_imdb_offset
+
+def forbidden_kitsu_http(url, **kwargs):
+    if url.endswith("/api/v1/anime"):
+        payload = anime_response()
+        data = payload["data"]
+        data["type"] = "TV"
+        data["title"] = "Example Season 3 Part 2"
+        data["imdb"]["seasonNumber"] = 3
+        data["tmdb"]["seasonNumber"] = 3
+        data["tvdb"]["absoluteOrder"] = False
+        return FakeResponse(payload)
+    response = Response()
+    response.status_code = 403
+    raise HTTPError("Forbidden", response=response)
+
+try:
+    with patch("metdata.anime_mapping.requests.get", side_effect=forbidden_kitsu_http) as network, \
+         patch.object(tmdb, "_TMDB__get_tmdb_metadata", side_effect=fake_series_details) as details:
+        for local, episode in ((1, 13), (2, 14)):
+            result = tmdb.get_metadata(f"kitsu:50634:{local}", "series")
+            assert isinstance(result, Series)
+            assert result.id == f"tt36034547:3:{episode}"
+            assert (result.season, result.episode) == ("S03", f"E{episode:02d}")
+            assert result.anime_mapping["source"] == "aio_offset"
+            assert result.anime_mapping["imdb"] == ("tt36034547", 3, episode)
+            assert result.anime_mapping["tmdb"] == (3, episode)
+            assert result.anime_mapping["tvdb"] == (3, episode)
+            details.assert_called_with(result.id, ["tt36034547", "3", str(episode)], "series")
+        assert network.call_count == 3  # AIO cache plus both short-lived Kitsu failures
+finally:
+    with anime_lock:
+        anime_cache.clear()
+
+linear = anime_response()["data"]
+linear["tvdb"]["absoluteOrder"] = False
+assert _aio_imdb_offset(linear, 2) == ("tt36034547", 1, 14)
+for changed in (
+    {"episodeMappings": [{"anidbSeason": 1, "tvdbSeason": 2, "start": 1}]},
+    {"tvdb": {"absoluteOrder": True}},
+    {"imdb": {**linear["imdb"], "nonImdbEpisodes": [590]}},
+    {"imdb": {**linear["imdb"], "seasonNumber": 0}},
+    {"imdb": {**linear["imdb"], "id": None}},
+):
+    assert _aio_imdb_offset({**linear, **changed}, 2) is None
+# An explicit mapping is not reconstructed from another provider's season.
+assert _aio_imdb_offset({**linear, "imdb": {"id": "tt36034547", "seasonNumber": 1}}, 2) is None
+
 wrong_mal = mapping(tvdb_season=2)
 wrong_mal["data"]["mappings"]["malId"] = 99999
 with patch("metdata.tmdb.requests.get",
