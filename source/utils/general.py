@@ -19,7 +19,8 @@ def season_episode_in_filename(filename, season, episode, mapping=None, release=
     parsed = parse(basename if mapping else filename)
     s = int(str(season).replace("S", ""))
     e = int(str(episode).replace("E", ""))
-    targets = (e, (mapping or {}).get('local'), (mapping or {}).get('absolute'))
+    targets = (e, (mapping or {}).get('local'), (mapping or {}).get('absolute'),
+               ((mapping or {}).get('tvdb') or (None, None))[1])
     episodes = episode_evidence(basename, parsed.episodes, targets)
     seasons = explicit_seasons(basename) or set(parsed.seasons or ())
     if mapping:

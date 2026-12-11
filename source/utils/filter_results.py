@@ -428,7 +428,8 @@ def filter_out_non_matching(items, season, episode, media: Optional[Media] = Non
                     item.parsed_data.seasons = list(existing)
             mapping = getattr(media, 'anime_mapping', None)
             targets = (requested_episode, total_episode, (mapping or {}).get('local'),
-                       (mapping or {}).get('absolute'))
+                       (mapping or {}).get('absolute'),
+                       ((mapping or {}).get('tvdb') or (None, None))[1])
             spans = explicit_episode_spans(raw_title)
             parsed_values = episode_evidence(raw_title, item.parsed_data.episodes, targets, spans)
             extra_episodes = set() if spans else _episodes_from_title(raw_title, targets)

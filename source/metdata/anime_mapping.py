@@ -207,7 +207,6 @@ def _aio_imdb_offset(data, local):
     iid = imdb_id(imdb.get('id'))
     season = integer(imdb.get('seasonNumber'), 1)
     tvdb = data.get('tvdb') or {}
-    tmdb = data.get('tmdb') or {}
     if (not iid or season is None or data.get('episodeMappings')
             or imdb.get('nonImdbEpisodes')
             or tvdb.get('absoluteOrder') is not False):
@@ -215,17 +214,15 @@ def _aio_imdb_offset(data, local):
     start = integer(imdb.get('fromEpisode'), 1)
     if start is None:
         # Missing start is not universally episode one. Only infer it for
-        # a regular TV work whose concrete provider seasons agree.
+        # a regular TV work whose explicit TVDB starting coordinate agrees.
         if (imdb.get('fromEpisode') is not None or data.get('type') != 'TV'
                 or integer(tvdb.get('seasonNumber'), 1) != season
-                or integer(tmdb.get('seasonNumber'), 1) != season
-                or tvdb.get('fromEpisode') not in (None, 1)
-                or tmdb.get('fromEpisode') not in (None, 1)):
+                or integer(tvdb.get('fromEpisode'), 1) != 1):
             return None
         start = 1
     return (iid, season, start + local - 1)
 
-def _build(data, kid, local, row, reverse, name=None, requested=None, allow_offset=False):
+def _build(data, kid, local, row, reverse, name=None, requested=None, allow_offset=False, forward=None):
     ids = data.get('mappings') or {}
     imdb = data.get('imdb') or {}
     expected = imdb_id(imdb.get('id'))
@@ -248,10 +245,10 @@ def _build(data, kid, local, row, reverse, name=None, requested=None, allow_offs
         exact = _aio_imdb_offset(data, local)
         if exact:
             source = 'aio_offset'
+    title = data.get('title')
+    aio_title = title.strip() if isinstance(title, str) and title.strip() else None
     if not exact and not name:
-        title = data.get('title')
-        if isinstance(title, str) and title.strip():
-            name = title.strip()
+        name = aio_title
     tmdb = provider_coordinate(data, 'tmdb', local)
     tvdb = provider_coordinate(data, 'tvdb', local)
     # If a video exists without an IMDb coordinate, never invent a
@@ -271,6 +268,26 @@ def _build(data, kid, local, row, reverse, name=None, requested=None, allow_offs
               'alternate_parent': bool(exact and parent_id and parent_id != exact[0])}
     if exact:
         result.update(_part_scope(reverse, kid, exact[1], exact[2]))
+        # Derive work scope from the already fetched per-episode crosswalk.
+        # No episode-count threshold or franchise-specific rules.
+        rows = (*((reverse or {}).get('rows', ())), *((forward or {}).get('rows', ())))
+        same_work = [r for r in rows if r[2] == exact[0] and r[3] is not None and r[3] > 0 and r[4] is not None]
+        own = [r for r in same_work if r[0] == kid]
+        seasons = {r[3] for r in own}
+        first_end = max((r[4] for r in same_work if r[3] == 1), default=None)
+        result['local_continuous'] = len(seasons) > 1
+        result['local_first_end'] = first_end
+        result['local_scoped'] = bool(result.get('part') or
+            (own and any(r[0] != kid for r in same_work)) or
+            (source == 'aio_offset' and (name or aio_title) and exact[1:] != (1, local)))
+        if not name and result['local_scoped']:
+            result['local_title'] = aio_title
+        # A single provider offset cannot describe a multi-season local work.
+        # Keep TVDB only when a range or the IMDb coordinate corroborates it.
+        if result['local_continuous'] and tvdb != exact[1:] and not any(
+                isinstance(r, dict) and r.get('anidbSeason') == 1 and
+                r.get('tvdbSeason') is not None for r in data.get('episodeMappings') or ()):
+            result['tvdb'] = None
     return result
 
 def resolve_anime(prefix, value, local, hosts):
@@ -304,7 +321,7 @@ def resolve_anime(prefix, value, local, hosts):
     if row and row[2] and imdb_id((data.get('imdb') or {}).get('id')) not in (None, row[2]):
         data = {}
     result = _build(data, kid, local, row, reverse, (forward or {}).get('name'),
-                    allow_offset=forward is None and reverse is None)
+                    allow_offset=forward is None and reverse is None, forward=forward)
     trace('ANIME_MAPPING', kitsu_id=kid, local_episode=local,
           aio_available=bool(data), kitsu_forward=forward is not None,
           kitsu_reverse=reverse is not None,

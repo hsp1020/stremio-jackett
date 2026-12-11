@@ -75,93 +75,170 @@ def _contains_title(raw, titles):
     key = title_key(raw)
     return any(t and title_key(t) and title_key(t) in key for t in titles)
 
+def anime_title_role(title, mapping, release=False):
+    """Classify names by their work identity, not the requested season number."""
+    if mapping.get('local_only'):
+        return 'local'
+    key = title_key(title)
+    def matches(value):
+        k = title_key(value) if value else ''
+        return bool(k and (k in key if release else k == key))
+    local = mapping.get('local_title')
+    main = mapping.get('imdb_title')
+    if (mapping.get('local_scoped') or mapping.get('part') or mapping.get('alternate_parent')) and matches(local) and (
+            not main or title_key(local) != title_key(main)):
+        return 'local'
+    if mapping.get('alternate_parent'):
+        if matches(main):
+            return 'main'
+        if any(matches(t) for t in mapping.get('parent_titles') or ()):
+            return 'parent'
+        return 'unknown' if release else 'main'
+    return 'main'
+
+
+def anime_local_s01(title, mapping, role=None):
+    """S01 is a work-local axis, not a replacement for an explicit season."""
+    role = role or anime_title_role(title, mapping)
+    if explicit_seasons(title):
+        return False
+    if role == 'local':
+        return True
+    if role != 'main' or not mapping.get('local_continuous'):
+        return False
+    end = mapping.get('local_first_end')
+    return end is not None and mapping.get('local', 0) > end
+
+
 def anime_episode_match(raw, seasons, episodes, mapping, release=None, pack=True, spans=None):
-    """Return True/False for evidence we can resolve, None for unknown.
-    IMDb, TMDB and TVDB coordinates are never mixed as independent sets.
-    A bare local number is only accepted with a verified part/title scope."""
+    """Shared search/filter/file-selection coordinates; TMDB is not an anime axis."""
     if not mapping:
         return None
-    scope = raw if not release else release + ' ' + raw
+    scope = raw if not release else raw + ' ' + release
     spans = explicit_episode_spans(raw) if spans is None else spans
     raw_seasons = {s for s, _, _ in spans if s is not None}
     raw_seasons.update(explicit_seasons(raw))
     ss = raw_seasons or set(seasons or ())
+    own_seasons = bool(ss)
+    if not ss and release and not pack:
+        inherited = explicit_seasons(release)
+        if len(inherited) == 1:
+            ss = inherited
     ee = set(episodes or ())
+    bounds = [(a,b) for _,a,b in spans] or [(n,n) for n in ee]
     primary = mapping.get('primary')
     if not primary or len(primary) != 2:
         return None
     season, episode = primary
-    part = mapping.get('part')
-    count = mapping.get('part_count') or 99
-    parts = _parts(raw, count)
-    release_parts = _parts(release, count) if release else set()
-    if not parts and len(release_parts) == 1:
-        parts = release_parts
-    # Treat a part marker as a split only when reverse mapping established
-    # the actual ordinal, range and local numbering.
-    if part and parts and (part not in parts or (ss and season not in ss)):
-        return False
-    scoped = bool(part and len(parts) == 1)
     local = mapping.get('local')
-    start, end = mapping.get('part_start'), mapping.get('part_end')
-    local_title = mapping.get('local_title')
-    if (not scoped and part and local_title and
-            _contains_title(scope, [local_title]) and
-            mapping.get('imdb_title') and
-            title_key(local_title) != title_key(mapping['imdb_title'])):
-        scoped = True
-    if scoped and start is not None and end is not None and local is not None:
-        if not spans and not ee:
-            return True if pack else None
-        # The numeric ranges can overlap. If both interpretations are
-        # possible, accept only when both identify the requested episode.
-        bounds = [(a, b) for _, a, b in spans] or [(n, n) for n in ee]
-        length = end - start + 1
-        possible = []
-        if all(1 <= a <= b <= length for a, b in bounds):
-            possible.append(any(a <= local <= b for a, b in bounds))
-        if all(start <= a <= b <= end for a, b in bounds):
-            possible.append(any(a <= episode <= b for a, b in bounds))
-        return bool(possible and all(possible))
+    absolute = mapping.get('absolute')
+    role = anime_title_role(scope, mapping, release=True)
+    part = mapping.get('part')
+    parts = _parts(raw, mapping.get('part_count') or 99)
+    if not parts and release:
+        parts = _parts(release, mapping.get('part_count') or 99)
+    # An actual local title may contain a season number; a bare Part marker
+    # alone must not override a conflicting explicit season.
+    if part and parts and (part not in parts or (ss and season not in ss
+            and not (role == 'local' and ss == {1} and anime_local_s01(
+                mapping.get('local_title') or '', mapping, role)))):
+        return False
+    if part and len(parts) == 1 and role == 'main':
+        # Part 2 exists in several seasons; an unqualified marker is not
+        # sufficient for a later-season local episode.
+        if season != 1 and season not in ss:
+            return False if bounds or ss else None
+        role = 'local'
 
-    coords = [(season, episode)]
-    # Unknown IMDb mapping: match only the independently established local
-    # work title and number, never the parent series' episode coordinate.
-    if not mapping.get('imdb') and mapping.get('local_only'):
+    def hits(value):
+        return value is not None and any(a <= value <= b for a,b in bounds)
+
+    if mapping.get('local_only'):
         if not _contains_title(scope, [mapping.get('local_title')]):
             return False
-        coords = [(1, local)]
-    # A parent-series title may use different provider numbering. Do not
-    # reinterpret a distinct IMDb series' numbered release on that axis.
-    alternate = mapping.get('alternate_parent')
-    parent = alternate and not _contains_title(scope, [mapping.get('imdb_title')])
-    if parent:
-        if not _contains_title(scope, mapping.get('parent_titles') or ()):
-            return False if spans or ss or ee else None
-        coords = [tuple(c) for c in (mapping.get('tmdb'), mapping.get('tvdb')) if c]
-        if not coords:
-            return False if spans or ss or ee else None
-    # Only use other provider axes with explicit provider evidence, except
-    # the separately identified parent title above.
-    if not alternate:
-        for axis in ('tmdb', 'tvdb'):
-            if re.search(r'(?i)(?<![A-Za-z0-9])' + axis + r'(?![A-Za-z0-9])', scope):
-                c = mapping.get(axis)
-                if c:
-                    coords = [tuple(c)]
-                    break
-    if spans:
-        for s, a, b in spans:
-            if any((s == cs if s is not None else not ss or cs in ss)
-                   and a <= ce <= b for cs, ce in coords):
+        if not bounds:
+            return True if pack else None
+        title_seasons = explicit_seasons(mapping.get('local_title') or '')
+        return (not ss or ss == {1} or ss == title_seasons) and hits(local)
+
+    if role == 'unknown':
+        # A file may have only an episode number; release title supplies scope.
+        return False if bounds or ss else None
+    if role == 'parent':
+        tvdb = mapping.get('tvdb')
+        if not tvdb:
+            return False if bounds or ss else None
+        s,e = tvdb
+        if not ss or s not in ss:
+            return False
+        return hits(e) if bounds else (True if pack else None)
+
+    if role == 'local':
+        title = mapping.get('local_title') or ''
+        title_seasons = explicit_seasons(title)
+        local_s01 = anime_local_s01(title, mapping, role)
+        if ss and ss != {season} and not (local_s01 and ss == {1}):
+            return False
+        if not bounds:
+            return True if pack else None
+        if ss == {1} and season != 1 and local_s01:
+            return hits(local)
+        start, end = mapping.get('part_start'), mapping.get('part_end')
+        if start is not None and end is not None:
+            # Preserve overlapping local/combined range ambiguity checks.
+            possible = []
+            if all(1 <= a <= b <= end-start+1 for a,b in bounds):
+                possible.append(hits(local))
+            if all(start <= a <= b <= end for a,b in bounds):
+                possible.append(hits(episode))
+            if not ss and not possible and hits(absolute):
                 return True
-        if not ss and not raw_seasons and mapping.get('absolute') is not None:
-            return any(s is None and a <= mapping['absolute'] <= b for s, a, b in spans)
+            # Season text in the actual title is scope, not an additional
+            # numbering axis. Absolute numbering may still be used there.
+            if not possible and ((title_seasons and ss == title_seasons)
+                    or (not own_seasons and ss == {season})) and hits(absolute):
+                return True
+            return bool(possible and all(possible))
+        return hits(local) or hits(episode) or ((not ss or not own_seasons) and hits(absolute))
+
+    coords = [(season, episode)]
+    tvdb = mapping.get('tvdb')
+    if tvdb and (re.search(r'(?i)(?<![A-Za-z0-9])tvdb(?![A-Za-z0-9])', scope)
+                 or (tvdb[0] != season and tvdb[0] in ss)):
+        coords = [tuple(tvdb)]
+    if coords == [(season, episode)] and anime_local_s01(mapping.get('imdb_title') or '', mapping, role):
+        coords.append((1,local))
+
+    if not own_seasons and ss == {season} and hits(absolute):
+        return True
+    if spans:
+        for s,a,b in spans:
+            if s is not None or ss:
+                if any((s == cs if s is not None else cs in ss) and a <= ce <= b
+                       for cs,ce in coords):
+                    return True
+            else:
+                # Seasonless numbers are absolute/work-local, not an arbitrary
+                # IMDb season's episode number.
+                target = absolute if absolute is not None else (
+                    local if mapping.get('local_continuous') else episode if season == 1 else None)
+                if target is not None and a <= target <= b:
+                    return True
         return False
     if ss:
-        if not ee:
-            return (True if pack else None) if any(cs in ss for cs, _ in coords) else False
-        return any(cs in ss and ce in ee for cs, ce in coords)
-    if ee:
-        return any(ce in ee for _, ce in coords) or mapping.get('absolute') in ee
+        if not bounds:
+            # A bare S01 pack is not evidence of a complete long-running work.
+            if season in ss or (tvdb and tvdb[0] in ss and tuple(tvdb) in coords):
+                return True if pack else None
+            if ss == {1} and anime_local_s01(mapping.get('imdb_title') or '', mapping, role):
+                # Defer until the parser can inspect non-E episode formats.
+                # S01 alone is not a valid IMDb season pack for this request.
+                return None if pack else False
+            return False
+        return any(cs in ss and hits(ce) for cs,ce in coords)
+    if bounds:
+        target = absolute if absolute is not None else (
+            local if mapping.get('local_continuous') else episode if season == 1 else None)
+        # Old serialized playback mappings may not include a local field.
+        return hits(target if target is not None else episode if season == 1 else None)
     return None

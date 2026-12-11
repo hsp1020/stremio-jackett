@@ -125,6 +125,8 @@ try:
             assert crosswalk["tmdb_id"] == 278043
             assert crosswalk["local"] == local and crosswalk["absolute"] == episode
             assert crosswalk["part"] == 2 and crosswalk["part_count"] == 2
+            assert crosswalk["local_scoped"] is True
+            assert crosswalk["local_continuous"] is False
             assert (crosswalk["part_start"], crosswalk["part_end"]) == (13, 25)
             details.assert_called_with(result.id, ["tt36034547", "1", str(episode)], "series")
         calls = network.call_count
@@ -300,6 +302,111 @@ assert service._get_indexer_policy(indexer)["search_all_languages"] is True
 indexer.id = "bt4g"
 assert service._get_indexer_policy(indexer)["search_all_languages"] is False
 assert not hasattr(service, "BT4G_MIN_INTERVAL")
+
+
+# Verify exact query sets for the four anime coordinate layouts with the same
+# all-language text-search policy. No HTTP or new metadata lookups are needed.
+from utils.episode_identity import anime_episode_match
+from utils.general import season_episode_in_filename
+
+anime_indexer = JackettIndexer()
+anime_indexer.id = "btdigg-test"
+anime_indexer.title = "Anime text"
+anime_indexer.language = "en"
+anime_indexer.tv_search_capatabilities = ["q"]
+anime_indexer.search_available = True
+
+def query_set(titles, langs, crosswalk):
+    captured.clear()
+    s, e = crosswalk["primary"]
+    media = Series("tt1234567:%s:%s" % (s,e), titles,
+                   "S%02d" % s, "E%02d" % e, langs,
+                   total_episodes=crosswalk.get("absolute"))
+    media.anime_mapping = crosswalk
+    service._JackettService__search_series_indexer(
+        media, anime_indexer, None, None, None, None, None)
+    assert len(captured) == len(service._deduplicate_search_tasks(captured))
+    return {params["q"] for params, _ in captured}
+
+def expected_queries(groups):
+    return {("%s %s" % (name, suffix)).strip()
+            for name, suffixes in groups for suffix in suffixes}
+
+aot = dict(primary=(3,13), local=1, absolute=50, part=2,
+           part_start=13, part_end=22, part_count=2, local_scoped=True,
+           imdb=("tt1234567",3,13), imdb_title="Attack on Titan",
+           local_title="Attack on Titan Season 3 Part 2", tvdb=(3,13), tmdb=(3,13))
+assert query_set(["Attack on Titan", "Attack on Titan Season 3 Part 2",
+                  "진격의 거인", "进击的巨人"], ["en","en","ko","zh"], aot) == expected_queries([
+    ("Attack on Titan", ["S03E13","E50","S03",""]),
+    ("Attack on Titan Season 3 Part 2", ["E01",""]),
+    ("진격의 거인", ["3 e13","e50","3",""]),
+    ("进击的巨人", ["S03 第13","E50","S03",""]),
+])
+
+tybw = dict(primary=(4,1), local=1, absolute=41, local_scoped=True,
+            imdb=("tt1234567",4,1), imdb_title="Bleach Thousand Year Blood War",
+            local_title="BLEACH Sennen Kessen hen Kashin tan",
+            alternate_parent=True, parent_titles=["Bleach","블리치","死神"],
+            tvdb=(17,41), tmdb=(2,41))
+assert query_set(["Bleach Thousand Year Blood War", "BLEACH Sennen Kessen hen Kashin tan",
+                  "Bleach","블리치","死神"], ["en","en","en","ko","zh"], tybw) == expected_queries([
+    ("Bleach Thousand Year Blood War", ["S04E01","E41","S04",""]),
+    ("BLEACH Sennen Kessen hen Kashin tan", ["S04E01","S01E01","E01",""]),
+    ("Bleach", ["S17E41","S17"]),
+    ("블리치", ["S17E41","S17"]),
+    ("死神", ["S17E41","S17"]),
+])
+
+for english, korean, chinese, s, e, absolute, first_end in (
+    ("One Piece","원피스","航海王",23,25,1180,8),
+    ("Bleach","블리치","死神",16,24,366,20),
+):
+    crosswalk = dict(primary=(s,e), local=absolute, absolute=absolute,
+                     imdb=("tt1234567",s,e), imdb_title=english, local_title=english,
+                     local_continuous=True, local_first_end=first_end, tvdb=(s,e))
+    assert query_set([english,korean,chinese], ["en","ko","zh"], crosswalk) == expected_queries([
+        (english, [f"S{s:02d}E{e:02d}", f"S01E{absolute}", f"E{absolute}", f"S{s:02d}", ""]),
+        (korean, [f"{s} e{e:02d}", f"S01E{absolute}", f"e{absolute}", str(s), ""]),
+        (chinese, [f"S{s:02d} 第{e:02d}", f"S01E{absolute}", f"E{absolute}", f"S{s:02d}", ""]),
+    ])
+    for suffix, expected in (
+        (f"S{s:02d}E{e:02d}", True), (f"S01E{absolute}", True),
+        (f"E{absolute}", True), (f"E{e:02d}", False),
+        (f"S01E{e:02d}", False), (f"S{s:02d}E{absolute}", False),
+    ):
+        assert anime_episode_match(f"{english} {suffix}", (), (), crosswalk) is expected
+    assert season_episode_in_filename(f"{english}.S01E{absolute}.mkv", s, e, crosswalk)
+    assert season_episode_in_filename(f"E{absolute}.mkv", s, e, crosswalk, f"{english} S{s:02d}")
+    assert season_episode_in_filename(f"E{e:02d}.mkv", s, e, crosswalk, f"{english} S{s:02d}")
+    assert not season_episode_in_filename(f"E{e:02d}.mkv", s, e, crosswalk, english)
+
+for raw, expected in (
+    ("Attack on Titan S03E13", True), ("Attack on Titan E50", True),
+    ("Attack on Titan Season 3 Part 2 E01", True),
+    ("Attack on Titan Season 3 Part 2 E50", True),
+    ("Attack on Titan Season 3 Part 2 S01E01", False),
+    ("Attack on Titan Part 2 E01", False), ("Attack on Titan E13", False),
+    ("Attack on Titan Season 3 Part 1 E01", False),
+    ("Attack on Titan S01E01", False),
+):
+    assert anime_episode_match(raw, (), (), aot) is expected, raw
+for raw, expected in (
+    ("Bleach Thousand Year Blood War S04E01", True),
+    ("Bleach Thousand Year Blood War E41", True),
+    ("BLEACH Sennen Kessen hen Kashin tan E01", True),
+    ("BLEACH Sennen Kessen hen Kashin tan S01E01", True),
+    ("BLEACH Sennen Kessen hen Kashin tan S04E01", True),
+    ("Bleach S17E41", True), ("Bleach S02E41", False),
+    ("Bleach S04E01", False), ("Bleach E41", False),
+    ("블리치 S17E41", True), ("死神 S17E41", True),
+):
+    assert anime_episode_match(raw, (), (), tybw) is expected, raw
+assert season_episode_in_filename("01.mkv", 4, 1, tybw,
+                                  "BLEACH Sennen Kessen hen Kashin tan")
+assert season_episode_in_filename("41.mkv", 4, 1, tybw, "Bleach S17")
+assert not season_episode_in_filename("41.mkv", 4, 1, tybw, "Bleach S02")
+captured.clear()
 
 low = SimpleNamespace(info_hash="ABCD", link="magnet:a", raw_title="low",
                       indexer="torrentzota", seeders=2)

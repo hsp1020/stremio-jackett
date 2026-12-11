@@ -111,7 +111,7 @@ class TMDB(MetadataProvider):
                     canonical_id = ':'.join(map(str, imdb)) if imdb else id
                     # TMDB detail/title data must be requested in its own axis.
                     tmdb_id = mapping.get('tmdb_id')
-                    tmdb_coords = mapping.get('tmdb') or coords
+                    tmdb_coords = coords  # title lookup only; never adopt TMDB's anime axis
                     result = None
                     if imdb and not mapping.get('alternate_parent'):
                         result = self.__get_tmdb_metadata(canonical_id, list(map(str, imdb)), media_type)
@@ -310,14 +310,15 @@ class TMDB(MetadataProvider):
             return None
         season, episode = mapping['primary']
         media.season, media.episode = f'S{season:02d}', f'E{episode:02d}'
-        if mapping.get('absolute') is not None:
-            media.total_episodes = mapping['absolute']
-        # Existing TMDB season-date inference cannot describe a distinct
-        # IMDb series with a different season layout.
+        # TMDB supplies names only; never reuse its inferred season dates,
+        # count or cumulative numbering for a mapped anime.
+        media.total_episodes = mapping.get('absolute')
+        media.regular_season_count = None
+        media.season_dates = ()
+        if season > 1 or mapping.get('part'):
+            media.year = None
         if mapping.get('alternate_parent'):
             mapping['parent_titles'] = list(media.titles)
-            media.regular_season_count = None
-            media.season_dates = ()
             # The parent work's release year is not evidence for the split work.
             media.year = None
         media.anime_mapping = mapping
@@ -334,10 +335,15 @@ class TMDB(MetadataProvider):
                 names_by_key.setdefault(title.casefold(), (title, language))
         media.titles = [t for t, _ in names_by_key.values()]
         media.languages = [l for _, l in names_by_key.values()]
+        # Retain comparison-only aliases for correctly scoped split releases,
+        # without adding another Part/Cour to the actual local title.
         if mapping.get('part'):
+            from utils.episode_identity import anime_title_role
             aliases = list(getattr(media, 'alternative_titles', ()))
             part = mapping['part']
             for title in media.titles:
+                if anime_title_role(title, mapping) != 'main':
+                    continue
                 aliases.extend(f'{title} {marker} {part}' for marker in ('Part', 'Cour', 'Pt'))
                 aliases.extend(f'{title} Season {season} {marker} {part}' for marker in ('Part', 'Cour'))
             media.alternative_titles = list(dict.fromkeys(aliases))
