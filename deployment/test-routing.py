@@ -86,6 +86,8 @@ def mock_anime_http(url, **kwargs):
         }[key]
         return FakeResponse(anime_response())
     if url.endswith("/kitsu:50634.json"):
+        assert kwargs["headers"]["User-Agent"] == "AnimeMappingDiagnostic/1.0"
+        assert kwargs["headers"]["Accept"] == "application/json"
         return FakeResponse({"meta": {"id": "kitsu:50634", "name": "Example Part 2",
             "videos": [
                 {"episode": n, "imdb_id": "tt36034547", "imdbSeason": 1,
@@ -93,6 +95,8 @@ def mock_anime_http(url, **kwargs):
                 for n in range(1, 14)
             ]}})
     if url.endswith("/tt36034547.json"):
+        assert kwargs["headers"]["User-Agent"] == "AnimeMappingDiagnostic/1.0"
+        assert kwargs["headers"]["Accept"] == "application/json"
         return FakeResponse({"meta": {"id": "tt36034547", "name": "Example",
                                        "videos": reverse_rows()}})
     raise AssertionError(f"Unexpected anime request: {url}")

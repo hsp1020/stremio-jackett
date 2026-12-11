@@ -95,7 +95,11 @@ def kitsu_mapping(key):
     """Compact only documented per-video mapping fields. No full metadata cache."""
     def fetch():
         source = key if key.startswith('tt') else 'kitsu:' + key
-        r = requests.get(f'{_KITSU}/{source}.json', timeout=(2, 8))
+        # Use the JSON client identity verified against the Kitsu addon.
+        r = requests.get(f'{_KITSU}/{source}.json',
+                         headers={'User-Agent': 'AnimeMappingDiagnostic/1.0',
+                                  'Accept': 'application/json'},
+                         timeout=(2, 8))
         r.raise_for_status()
         meta = r.json().get('meta') or {}
         if key.startswith('tt'):
