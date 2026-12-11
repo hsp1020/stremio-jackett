@@ -23,6 +23,7 @@ from utils.filter.results_per_quality_filter import ResultsPerQualityFilter
 from utils.filter.title_exclusion_filter import TitleExclusionFilter
 from utils.logger import setup_logger
 from utils.diagnostics import current_diagnostics, trace
+from utils.release_identity import ReleaseIdentity, normalize
 
 logger = setup_logger(__name__)
 quality_order = {"4k": 0, "2160p": 0, "1080p": 1, "720p": 2, "480p": 3}
@@ -110,7 +111,7 @@ MOVIE_EPISODE_REGEX = re.compile(
 YEAR_PATTERN = r'(?:18|19|20)\d{2}'
 
 YEAR_REGEX = re.compile(
-    rf'\b({YEAR_PATTERN})\b'
+    rf'(?<![A-Za-z0-9])({YEAR_PATTERN})(?![A-Za-z0-9])'
 )
 
 YEAR_INLINE_REGEX = re.compile(
@@ -122,14 +123,18 @@ YEAR_RANGE_REGEX = re.compile(
 )
 
 CHINESE_SEASON_REGEX = re.compile(r'第\s*([0-9]{1,2}|[一二三四五六七八九十]{1,3})\s*季')
-CHINESE_RANGE_REGEX = re.compile(r'\[第\s*(\d+)-(\d+)\s*集\s*\]')
-CHINESE_ALL_REGEX = re.compile(r'\[全\s*(\d+)\s*集\s*\]')
-CHINESE_SINGLE_REGEX = re.compile(r'\[第\s*(\d+)\s*集\s*\]')
+CHINESE_RANGE_REGEX = re.compile(r'\[第\s*(\d{1,3})\s*[-~–—]\s*(\d{1,3})\s*集\s*\]')
+CHINESE_ALL_REGEX = re.compile(r'\[全\s*(\d{1,3})\s*集\s*\]')
+CHINESE_SINGLE_REGEX = re.compile(r'\[第\s*(\d{1,3})\s*集\s*\]')
+BRACKET_EPISODE_RANGE_REGEX = re.compile(
+    r'[\[(]\s*(?:第\s*)?(\d{1,3})\s*[-~–—]\s*(\d{1,3})'
+    r'(?=\s*(?:[\]),+]|集|话|話|화|회|大结局|大結局))'
+)
 KOREAN_RANGE_REGEXES = (
     re.compile(r'(?:^|\D)(\d{1,3})\s*(?:회|화|부)\s*[-~]\s*(\d{1,3})\s*(?:회|화|부)'),
     re.compile(r'(?:^|\D)(\d{1,3})\s*[-~]\s*(\d{1,3})\s*(?:회|화|부)'),
 )
-KOREAN_SINGLE_REGEX = re.compile(r'(?:^|\D)(\d{1,2})(?:회|화|부)')
+KOREAN_SINGLE_REGEX = re.compile(r'(?<!\d)(\d{1,3})\s*(?:회|화|부)(?!작)')
 FULL_SERIES_REGEXES = (
     re.compile(r'총\s*(\d{1,3})\s*부작'),
     re.compile(r'총\s*(\d{1,3})\s*화'),
@@ -198,11 +203,17 @@ def chinese_to_arabic(cn_str: str) -> Optional[int]:
 
 def _episodes_from_title(raw_title):
     """Extract additional episodes without changing the RTN parser's values."""
+    raw_title = normalize(raw_title)
     episodes = set()
     range_match = CHINESE_RANGE_REGEX.search(raw_title)
     if range_match:
         start, end = map(int, range_match.groups())
-        episodes.update(range(start, end + 1))
+        if 1 <= start <= end <= 1000:
+            episodes.update(range(start, end + 1))
+    for match in BRACKET_EPISODE_RANGE_REGEX.finditer(raw_title):
+        start, end = map(int, match.groups())
+        if 1 <= start <= end <= 1000:
+            episodes.update(range(start, end + 1))
     total_match = CHINESE_ALL_REGEX.search(raw_title)
     if total_match:
         episodes.update(range(1, int(total_match.group(1)) + 1))
@@ -270,6 +281,7 @@ def _shadow_explicit_episode_mismatch(
     requested_episode,
     total_episode=None,
     audit_item=None,
+    season_override=None,
 ):
     """
     Conservative v2.
@@ -344,9 +356,15 @@ def _shadow_explicit_episode_mismatch(
         return False
 
     if (
-        total_episode is not None
+        requested_season > 0
+        and any(season > 0 for season in seasons)
+        and total_episode is not None
+        and total_episode != requested_episode
         and total_episode in episodes
     ):
+        return False
+
+    if season_override is not None and season_override(raw_title, seasons, requested_season):
         return False
 
     if audit_item is not None:
@@ -381,13 +399,18 @@ def _shadow_result_key(item):
 
     return f'title:{getattr(item, "raw_title", "")}'
 
-def _matches_requested_episode(item, season, episode, total_episode, extra_episodes):
-    parsed_seasons = item.parsed_data.seasons
-    parsed_episodes = item.parsed_data.episodes
+def _matches_requested_episode(item, season, episode, total_episode, extra_episodes, override=False):
+    parsed_seasons = item.parsed_data.seasons or []
+    parsed_episodes = item.parsed_data.episodes or []
 
-    if total_episode is not None and (
-        total_episode in parsed_episodes or total_episode in extra_episodes
-    ):
+    if override:
+        return not (parsed_episodes or extra_episodes) or (
+            episode in parsed_episodes or episode in extra_episodes)
+    # Preserve true cumulative numbering across provider season splits;
+    # do not treat identical local/cumulative numbers as a season override.
+    if (season > 0 and (not parsed_seasons or any(n > 0 for n in parsed_seasons))
+        and total_episode is not None and total_episode != episode
+        and (total_episode in parsed_episodes or total_episode in extra_episodes)):
         return True
     if not parsed_seasons and not parsed_episodes and not extra_episodes:
         return season == 1 and episode == 1
@@ -399,7 +422,7 @@ def _matches_requested_episode(item, season, episode, total_episode, extra_episo
         episode in parsed_episodes or episode in extra_episodes
     )
 
-def filter_out_non_matching(items, season, episode, media: Optional[Media] = None):
+def filter_out_non_matching(items, season, episode, media: Optional[Media] = None, identity=None, overrides=None):
     total_episode = None
     if isinstance(media, Series):
         total = getattr(media, 'total_episodes', None)
@@ -421,8 +444,18 @@ def filter_out_non_matching(items, season, episode, media: Optional[Media] = Non
                     existing.add(season_value)
                     item.parsed_data.seasons = list(existing)
             extra_episodes = _episodes_from_title(raw_title)
+            if identity is not None and not extra_episodes and not item.parsed_data.episodes:
+                bare = identity.bare_episode(raw_title)
+                if bare is not None:
+                    extra_episodes.add(bare)
+            override = bool(overrides is not None and raw_title in overrides)
+            if (not override and identity is not None
+                    and item.parsed_data.seasons and requested_season not in item.parsed_data.seasons):
+                override = identity.season_override(raw_title, set(item.parsed_data.seasons), requested_season)
+                if override and overrides is not None:
+                    overrides.add(raw_title)
             if _matches_requested_episode(
-                item, requested_season, requested_episode, total_episode, extra_episodes
+                item, requested_season, requested_episode, total_episode, extra_episodes, override
             ):
                 filtered_items.append(item)
             elif diag is not None:
@@ -645,7 +678,7 @@ def _fuzzy_score(text, target):
         return 0
     if target['has_korean'] and text['has_korean']:
         return fuzz.ratio(text['korean'], target['korean'])
-    return fuzz.ratio(text['english'], target['english'])
+    return fuzz.ratio(text['english'], target['english']) if text['english'].strip() and target['english'].strip() else 0
 
 def _subset_for_first_fuzzy(item_variant, target, media_type, year_pattern, movie_subset):
     if media_type == 'movie':
@@ -712,7 +745,8 @@ def _matches_chinese_title(raw_title, target_variants, audit=None):
                     return True
     return False
 
-def remove_non_matching_title(items: List, titles: List[str]) -> List:
+def remove_non_matching_title(items: List, titles: List[str], identity=None, overrides=None) -> List:
+    identity = identity if identity is not None else ReleaseIdentity(titles)
     standard_targets = [
         _prepare_variant(variant)
         for title in titles for variant in _comparison_variants(title)
@@ -771,18 +805,20 @@ def remove_non_matching_title(items: List, titles: List[str]) -> List:
             evaluated += 1
             audit = {} if diag is not None else None
 
-            standard_matched = _matches_standard_title(
-                raw_title,
-                media_type,
-                standard_targets,
-                year_pattern,
-                audit,
-            )
+            core, bracket = identity.core(item.raw_title, item.parsed_data)
+            exact = (overrides is not None and item.raw_title in overrides) or identity.matches_exact(core, bracket)
+            conflict = not exact and identity.contradicts_title(core)
+            if conflict and audit is not None:
+                audit.update(normalized=core, reason_detail='CONFLICTING_TITLE_SUFFIX')
+            standard_matched = exact or (not conflict and _matches_standard_title(
+                raw_title, media_type, standard_targets, year_pattern, audit,
+            ))
 
             chinese_matched = False
 
             if (
                 not standard_matched
+                and not conflict
                 and has_chinese_target
                 and _matches_chinese_title(
                     raw_title,
@@ -842,8 +878,11 @@ def extract_years_from_title(raw_title: str) -> List[int]:
     return [int(year) for year in YEAR_REGEX.findall(raw_title)]
 
 def is_year_mismatched(media_year: int, raw_title: str, media_titles: List[str], audit_item=None) -> bool:
-    if any(YEAR_REGEX.search(title) for title in media_titles):
-        return False
+    if media_titles:
+        mismatch = ReleaseIdentity(media_titles, year=media_year).year_mismatch(raw_title)
+        if mismatch and audit_item is not None:
+            trace('REJECT_YEAR', audit_item, requested_year=media_year)
+        return mismatch
     ranges = YEAR_RANGE_REGEX.findall(raw_title)
     if ranges:
         if any(int(start) <= media_year <= int(end) for start, end in ranges):
@@ -1250,6 +1289,25 @@ def filter_items(items, media, config, prefetch_callback=None, rtn_prewarm=None)
     before_pre_rtn = len(items)
 
     shadow_rejected_titles = set()
+    overrides = set()
+    media_year = get_media_year(media)
+    identity = ReleaseIdentity(media.titles, getattr(media, 'alternative_titles', ()),
+                               media_year, getattr(media, 'regular_season_count', None))
+
+    def check_override(raw_title, seasons, requested):
+        if identity.season_override(raw_title, seasons, requested):
+            overrides.add(raw_title)
+            return True
+        return False
+
+    kept = []
+    for item in items:
+        if identity.is_nonvideo(item.raw_title):
+            if diag is not None:
+                diag.emit('REJECT_CONTENT', item, reason='SOUNDTRACK')
+        else:
+            kept.append(item)
+    items = kept
 
     if media.type == 'series':
         requested_season = int(
@@ -1289,6 +1347,7 @@ def filter_items(items, media, config, prefetch_callback=None, rtn_prewarm=None)
                 requested_episode,
                 total_episode,
                 audit_item=item if diag is not None else None,
+                season_override=check_override,
             ):
                 shadow_rejected_titles.add(
                     raw_title
@@ -1322,8 +1381,6 @@ def filter_items(items, media, config, prefetch_callback=None, rtn_prewarm=None)
             items
         )
 
-    media_year = get_media_year(media)
-
     if media_year and (
         not hasattr(media, 'season')
         or int(
@@ -1332,22 +1389,15 @@ def filter_items(items, media, config, prefetch_callback=None, rtn_prewarm=None)
     ):
         before = len(items)
 
-        skip_year_check = any(
-            YEAR_REGEX.search(title)
-            for title in media.titles
-        )
-
-        if not skip_year_check:
-            items = [
-                item
-                for item in items
-                if not is_year_mismatched(
-                    media_year,
-                    item.raw_title,
-                    [],
-                    audit_item=item if diag is not None else None,
-                )
-            ]
+        kept = []
+        for item in items:
+            if identity.year_mismatch(item.raw_title):
+                if diag is not None:
+                    diag.emit("REJECT_YEAR", item, requested_year=media_year,
+                              detected_years=[int(m.group(1)) for m in identity.years(item.raw_title)])
+            else:
+                kept.append(item)
+        items = kept
 
         logger.debug(
             'Filtered by year mismatch: %s items removed',
@@ -1380,6 +1430,8 @@ def filter_items(items, media, config, prefetch_callback=None, rtn_prewarm=None)
             media.season,
             media.episode,
             media=media,
+            identity=identity,
+            overrides=overrides,
         )
         logger.info(
             f"[PERF][FILTER] episode_match: "
@@ -1397,6 +1449,8 @@ def filter_items(items, media, config, prefetch_callback=None, rtn_prewarm=None)
     items = remove_non_matching_title(
         items,
         media.titles,
+        identity=identity,
+        overrides=overrides,
     )
     logger.info(
         f"[PERF][FILTER] title_match: "

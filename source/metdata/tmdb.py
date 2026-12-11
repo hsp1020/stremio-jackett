@@ -1,5 +1,5 @@
 import requests
-from concurrent.futures import ThreadPoolExecutor
+from concurrent.futures import ThreadPoolExecutor, as_completed
 from metdata.metadata_provider_base import MetadataProvider
 from models.media import Media
 from models.movie import Movie
@@ -8,6 +8,53 @@ from utils.logger import setup_logger
 import os
 import re
 import time
+from collections import OrderedDict
+from threading import Lock
+
+# Public TMDB detail fields only; no credentials or per-request episode state.
+_DETAIL_TTL = 86400
+_DETAIL_LIMIT = 128
+_detail_cache = OrderedDict()
+_detail_lock = Lock()
+
+
+def _cached_detail(key):
+    with _detail_lock:
+        entry = _detail_cache.get(key)
+        if entry is None:
+            return None
+        expires, detail = entry
+        if expires <= time.monotonic():
+            _detail_cache.pop(key, None)
+            return None
+        _detail_cache.move_to_end(key)
+        return detail
+
+
+def _store_detail(key, detail):
+    with _detail_lock:
+        _detail_cache[key] = (time.monotonic() + _DETAIL_TTL, detail)
+        _detail_cache.move_to_end(key)
+        while len(_detail_cache) > _DETAIL_LIMIT:
+            _detail_cache.popitem(last=False)
+
+
+def _detail_fields(data, media_type):
+    if not isinstance(data, dict):
+        return None
+    alternatives = data.get('alternative_titles')
+    field = 'titles' if media_type == 'movie' else 'results'
+    if not isinstance(alternatives, dict) or not isinstance(alternatives.get(field), list):
+        return None
+    aliases = tuple((a.get('iso_3166_1'), a['title']) for a in alternatives[field]
+                    if isinstance(a, dict) and isinstance(a.get('title'), str) and a['title'].strip())
+    seasons = tuple((s['season_number'], s['episode_count']) for s in data.get('seasons', []) or []
+                    if isinstance(s, dict) and isinstance(s.get('season_number'), int)
+                    and isinstance(s.get('episode_count'), int))
+    count = data.get('number_of_seasons')
+    if not isinstance(count, int):
+        count = len({n for n, _ in seasons if n > 0}) if seasons else None
+    return aliases, seasons, count
 
 class TMDB(MetadataProvider):
     def __init__(self, config):
@@ -204,258 +251,189 @@ class TMDB(MetadataProvider):
         return None
 
     def __get_tmdb_metadata(self, original_id, full_id, media_type):
-        """TMDB/IMDB 표준 메타데이터 조회 (중국어 별칭 처리 포함)"""
         if self.config.get('getAllLanguages', None) and self._indexers and len(self._indexers) > 0:
             target_languages = list({indexer.language for indexer in self._indexers})
         else:
             target_languages = self.config['languages']
+        target_languages = list(dict.fromkeys(target_languages))
+        if not target_languages:
+            return None
 
-        self.logger.debug(f"[TMDB] 대상 언어: {target_languages}")
-        chinese_char_pattern = re.compile(r'[一-鿿]')
+        direct = full_id[0] == "tmdb"
+        endpoint = "movie" if media_type == "movie" else "tv"
+        result_key = "movie_results" if media_type == "movie" else "tv_results"
+        title_key = "title" if media_type == "movie" else "name"
+        detail_key = (media_type, str(full_id[1])) if direct else None
+        detail = _cached_detail(detail_key) if direct else None
+        append_language = ('en' if 'en' in target_languages else target_languages[0]) if direct and detail is None else None
+
+        def metadata_item(data):
+            if not isinstance(data, dict):
+                return None
+            if direct:
+                return data if data.get("id") else None
+            results = data.get(result_key) or []
+            return results[0] if results and isinstance(results[0], dict) else None
 
         def fetch_tmdb_data(lang):
-            perf_lang_start = time.perf_counter()
-
+            started = time.perf_counter()
             session = requests.Session()
-
             try:
-
-                if full_id[0] == "tmdb":
-                    if media_type == "movie":
-                        url = f"https://api.themoviedb.org/3/movie/{full_id[1]}?api_key={self.config['tmdbApi']}&language={lang}"
-                    else:
-                        url = f"https://api.themoviedb.org/3/tv/{full_id[1]}?api_key={self.config['tmdbApi']}&language={lang}"
+                if direct:
+                    url = f"https://api.themoviedb.org/3/{endpoint}/{full_id[1]}?api_key={self.config['tmdbApi']}&language={lang}"
+                    if lang == append_language:
+                        url += "&append_to_response=alternative_titles"
                 else:
                     url = f"https://api.themoviedb.org/3/find/{full_id[0]}?api_key={self.config['tmdbApi']}&external_source=imdb_id&language={lang}"
 
-                perf_request_start = time.perf_counter()
                 response = session.get(url, timeout=(3, 10))
-                perf_request_end = time.perf_counter()
-
-                self.logger.info(
-                    f"[PERF][TMDB][{lang}] primary request: "
-                    f"{perf_request_end - perf_request_start:.3f}s / "
-                    f"status={response.status_code}"
-                )
-
-                data = response.json()
-
-                if lang == 'zh' and isinstance(data, dict):
-                    current_title = ""
-                    tmdb_real_id = None
-
-                    if media_type == "movie":
-                        if full_id[0] == "tmdb":
-                            current_title = data.get("title", "")
-                            tmdb_real_id = data.get("id")
-                        elif data.get("movie_results"):
-                            current_title = data["movie_results"][0].get("title", "")
-                            tmdb_real_id = data["movie_results"][0].get("id")
-                    else:
-                        if full_id[0] == "tmdb":
-                            current_title = data.get("name", "")
-                            tmdb_real_id = data.get("id")
-                        elif data.get("tv_results"):
-                            current_title = data["tv_results"][0].get("name", "")
-                            tmdb_real_id = data["tv_results"][0].get("id")
-
-                    if current_title and tmdb_real_id and not chinese_char_pattern.search(str(current_title)):
-                        self.logger.debug(f"[ZH] 제목 '{current_title}'에 한자가 없어 별칭을 검색합니다.")
-                        alias_url = ""
-                        if media_type == "movie":
-                            alias_url = f"https://api.themoviedb.org/3/movie/{tmdb_real_id}/alternative_titles?api_key={self.config['tmdbApi']}"
-                        else:
-                            alias_url = f"https://api.themoviedb.org/3/tv/{tmdb_real_id}/alternative_titles?api_key={self.config['tmdbApi']}"
-
-                        try:
-                            perf_alias_start = time.perf_counter()
-                            alias_res = session.get(alias_url, timeout=(3, 10))
-                            perf_alias_end = time.perf_counter()
-
-                            self.logger.info(
-                                f"[PERF][TMDB][zh] alternative_titles: "
-                                f"{perf_alias_end - perf_alias_start:.3f}s / "
-                                f"status={alias_res.status_code}"
-                            )
-
-                            if alias_res.status_code == 200:
-                                alias_data = alias_res.json()
-                                aliases = alias_data.get("titles", []) if media_type == "movie" else alias_data.get("results", [])
-
-                                found_alias = None
-                                for country in ['CN', 'TW', 'HK']:
-                                    for item in aliases:
-                                        if item.get('iso_3166_1') == country and item.get('title'):
-                                            found_alias = item.get('title')
-                                            break
-                                    if found_alias: break
-
-                                if found_alias:
-                                    self.logger.info(f"[ZH] 별칭 발견: {current_title} -> {found_alias}")
-
-                                    if full_id[0] == "tmdb":
-                                        if media_type == "movie": data["title"] = found_alias
-                                        else: data["name"] = found_alias
-                                    else:
-                                        if media_type == "movie": data["movie_results"][0]["title"] = found_alias
-                                        else: data["tv_results"][0]["name"] = found_alias
-                        except Exception as ex:
-                            self.logger.warning(f"별칭 검색 중 오류: {str(ex)}")
-
-                self.logger.info(
-                    f"[PERF][TMDB][{lang}] worker TOTAL: "
-                    f"{time.perf_counter() - perf_lang_start:.3f}s"
-                )
-                return (lang, data, session)
-
+                self.logger.info("[PERF][TMDB][%s] primary request: %.3fs / status=%s",
+                                 lang, time.perf_counter() - started, response.status_code)
+                return lang, response.json(), session
             except Exception as e:
-                self.logger.info(
-                    f"[PERF][TMDB][{lang}] worker TOTAL on error: "
-                    f"{time.perf_counter() - perf_lang_start:.3f}s"
-                )
-                self.logger.error(f"Failed to fetch TMDB data for language {lang}: {str(e)}")
-                return (lang, None, session)
+                self.logger.error("Failed to fetch TMDB data for language %s: %s", lang, str(e))
+                return lang, None, session
 
-        perf_pool_start = time.perf_counter()
+        def fetch_detail(tmdb_id, session):
+            started = time.perf_counter()
+            key = (media_type, str(tmdb_id))
+            cached = _cached_detail(key)
+            if cached is not None:
+                return cached, None
+            try:
+                url = f"https://api.themoviedb.org/3/{endpoint}/{tmdb_id}?api_key={self.config['tmdbApi']}&append_to_response=alternative_titles"
+                response = session.get(url, timeout=(3, 10))
+                self.logger.info("[PERF][TMDB] combined detail request: %.3fs / status=%s",
+                                 time.perf_counter() - started, response.status_code)
+                if response.status_code == 200:
+                    info = response.json()
+                    fields = _detail_fields(info, media_type)
+                    if fields is not None:
+                        _store_detail(key, fields)
+                    return fields, info
+            except Exception as e:
+                self.logger.warning("TMDB combined detail lookup failed: %s", type(e).__name__)
+            return None, None
 
-        with ThreadPoolExecutor(max_workers=len(target_languages)) as executor:
+        pool_started = time.perf_counter()
+        early_detail = None
+        early_id = None
+        early_future = None
+        with ThreadPoolExecutor(max_workers=len(target_languages) + (0 if direct else 1)) as executor:
             futures = [executor.submit(fetch_tmdb_data, lang) for lang in target_languages]
+            if not direct:
+                # Begin the one combined detail request as soon as the first
+                # usable /find response supplies a TMDB ID, not after all languages.
+                for future in as_completed(futures):
+                    _, response_data, worker_session = future.result()
+                    item = metadata_item(response_data)
+                    if item and item.get(title_key) and item.get("id"):
+                        early_id = str(item["id"])
+                        early_detail = _cached_detail((media_type, early_id))
+                        if early_detail is None:
+                            early_future = executor.submit(fetch_detail, item["id"], worker_session)
+                        break
             tmdb_results = [future.result() for future in futures]
+            early_info = None
+            if early_future is not None:
+                early_detail, early_info = early_future.result()
 
-        perf_pool_end = time.perf_counter()
+        self.logger.info("[PERF][TMDB] language pool WALL: %.3fs / languages=%s",
+                         time.perf_counter() - pool_started, target_languages)
 
-        self.logger.info(
-            f"[PERF][TMDB] language pool WALL: "
-            f"{perf_pool_end - perf_pool_start:.3f}s / "
-            f"languages={target_languages}"
-        )
-
-        perf_post_start = time.perf_counter()
-
-        title_lang_map = {}
-        metadata_data = None
-
-        reusable_tmdb_session = None
-
-        for lang, data, worker_session in tmdb_results:
-            if reusable_tmdb_session is None:
-                reusable_tmdb_session = worker_session
-
-            if not data or not isinstance(data, dict):
-                continue
-
-            raw_title = ""
-            if media_type == "movie":
-                if full_id[0] == "tmdb":
-                    raw_title = data.get("title", "")
-                else:
-                    if data.get("movie_results"):
-                        raw_title = data["movie_results"][0].get("title", "")
-            else:
-                if full_id[0] == "tmdb":
-                    raw_title = data.get("name", "")
-                else:
-                    if data.get("tv_results"):
-                        raw_title = data["tv_results"][0].get("name", "")
-
-            if raw_title:
-                clean_title = self.replace_weird_characters(raw_title)
-                if clean_title not in title_lang_map:
-                    title_lang_map[clean_title] = lang
-                else:
-                    if lang == 'en':
-                        title_lang_map[clean_title] = lang
-
-                if metadata_data is None or (lang == 'en'):
-                    metadata_data = data
-
-        if not title_lang_map or metadata_data is None:
-            self.logger.warning(f"No valid metadata found for {original_id}")
-            return None
-
-        final_titles = list(title_lang_map.keys())
-        final_languages = list(title_lang_map.values())
-        data = metadata_data
-
-        self.logger.info(
-            f"[PERF][TMDB] language result processing: "
-            f"{time.perf_counter() - perf_post_start:.3f}s / "
-            f"titles={final_titles}"
-        )
-
-        if media_type == "movie":
-            year = ""
-            if full_id[0] == "tmdb":
-                year = data.get("release_date", "")[:4]
-            else:
-                if data.get("movie_results"):
-                    year = data["movie_results"][0].get("release_date", "")[:4]
-
-            return Movie(id=original_id, titles=final_titles, year=year, languages=final_languages)
-        else:
-            is_korean = False
-            tv_id = None
-            year = ""
-
-            if full_id[0] == "tmdb":
-                tv_id = full_id[1]
-                is_korean = "KR" in data.get("origin_country", [])
-                year = data.get("first_air_date", "")[:4]
-            else:
-                if data.get("tv_results"):
-                    tv_item = data["tv_results"][0]
-                    tv_id = tv_item.get("id")
-                    is_korean = "KR" in tv_item.get("origin_country", [])
-                    year = tv_item.get("first_air_date", "")[:4]
-
-            current_season = int(full_id[2]) if full_id[0] == "tmdb" else int(full_id[1])
-            current_episode = int(full_id[3]) if full_id[0] == "tmdb" else int(full_id[2])
-
-            total_episodes = None
-            if is_korean and current_season >= 1 and tv_id:
-                try:
-                    series_info_url = f"https://api.themoviedb.org/3/tv/{tv_id}?api_key={self.config['tmdbApi']}"
-
-                    perf_series_info_start = time.perf_counter()
-                    if reusable_tmdb_session is not None:
-                        series_info_response = reusable_tmdb_session.get(
-                            series_info_url, timeout=(3, 10)
-                        )
+        try:
+            valid = [(lang, item, session) for lang, data, session in tmdb_results
+                     if (item := metadata_item(data)) and item.get(title_key)]
+            if not valid:
+                self.logger.warning("No valid metadata found for %s", original_id)
+                return None
+            _, data, session = next((v for v in valid if v[0] == 'en'), valid[0])
+            tmdb_id = data.get("id")
+            if tmdb_id:
+                detail_key = (media_type, str(tmdb_id))
+                if detail is None:
+                    detail = _cached_detail(detail_key)
+                if direct:
+                    # A single language response carries the appended data.
+                    if detail is None:
+                        for _, response_data, _ in tmdb_results:
+                            item = metadata_item(response_data)
+                            if not item or str(item.get("id")) != str(tmdb_id):
+                                continue
+                            detail = _detail_fields(item, media_type)
+                            if detail is not None:
+                                _store_detail(detail_key, detail)
+                                break
+                elif detail is None:
+                    # Use the completed early request; only an inconsistent
+                    # /find ID requires a separate lookup for the selected ID.
+                    if early_id == str(tmdb_id):
+                        detail, info = early_detail, early_info
                     else:
-                        series_info_response = requests.get(
-                            series_info_url, timeout=(3, 10)
-                        )
+                        detail, info = fetch_detail(tmdb_id, session)
+                    if detail is None and media_type != "movie" and isinstance(info, dict):
+                        data = dict(data, seasons=info.get("seasons", []),
+                                    number_of_seasons=info.get("number_of_seasons"))
 
-                    perf_series_info_end = time.perf_counter()
+            aliases, seasons, regular_count = detail if detail is not None else ((), (), None)
+            if media_type != "movie" and (direct or not seasons):
+                seasons = tuple((s['season_number'], s['episode_count'])
+                                for s in data.get("seasons", []) or []
+                                if isinstance(s, dict) and isinstance(s.get('season_number'), int)
+                                and isinstance(s.get('episode_count'), int))
+            if regular_count is None or direct:
+                count = data.get("number_of_seasons")
+                regular_count = count if isinstance(count, int) else (
+                    len({n for n, _ in seasons if n > 0}) if seasons else None)
 
-                    self.logger.info(
-                        f"[PERF][TMDB] KR series info request: "
-                        f"{perf_series_info_end - perf_series_info_start:.3f}s / "
-                        f"status={series_info_response.status_code}"
-                    )
+            title_lang_map = {}
+            for lang, item, _ in valid:
+                raw_title = item[title_key]
+                # Preserve the established Chinese search-title fallback.
+                if lang == 'zh' and not re.search(r'[\u3400-\u9fff]', raw_title):
+                    found = next((title for country in ('CN', 'TW', 'HK')
+                                  for region, title in aliases if region == country), None)
+                    if found:
+                        self.logger.info("[ZH] 별칭 발견: %s -> %s", raw_title, found)
+                        raw_title = found
+                clean = self.replace_weird_characters(raw_title)
+                if clean not in title_lang_map or lang == 'en':
+                    title_lang_map[clean] = lang
 
-                    series_info = series_info_response.json()
+            final_titles = list(title_lang_map)
+            final_languages = list(title_lang_map.values())
+            if media_type == "movie":
+                media = Movie(id=original_id, titles=final_titles,
+                              year=(data.get("release_date") or "")[:4], languages=final_languages)
+            else:
+                current_season = int(full_id[2] if direct else full_id[1])
+                current_episode = int(full_id[3] if direct else full_id[2])
+                total_episodes = None
+                if "KR" in data.get("origin_country", []) and current_season >= 1 and tmdb_id:
+                    if current_season == 1 or seasons:
+                        total_episodes = current_episode + sum(
+                            count for n, count in seasons if 0 < n < current_season)
+                    self.logger.debug("[TotalEpisodes] 누적 계산: %s (KR=True)", total_episodes)
+                media = Series(id=original_id, titles=final_titles,
+                               year=(data.get("first_air_date") or "")[:4],
+                               season=f"S{current_season:02d}", episode=f"E{current_episode:02d}",
+                               languages=final_languages, total_episodes=total_episodes)
+                media.regular_season_count = regular_count
 
-                    ep_sum = 0
-                    for s in series_info.get("seasons", []):
-                        s_num = s.get("season_number")
-                        e_count = s.get("episode_count")
-                        if isinstance(s_num, int) and isinstance(e_count, int):
-                            if 0 < s_num < current_season:
-                                ep_sum += e_count
-
-                    total_episodes = ep_sum + current_episode
-                    self.logger.debug(f"[TotalEpisodes] 누적 계산: {total_episodes} (KR={is_korean})")
-                except Exception as e:
-                    self.logger.error(f"에피소드 계산 실패: {str(e)}")
-                    total_episodes = None
-
-            return Series(
-                id=original_id,
-                titles=final_titles,
-                year=year,
-                season=f"S{current_season:02d}",
-                episode=f"E{current_episode:02d}",
-                languages=final_languages,
-                total_episodes=total_episodes
-            )
+            # Comparison-only: do not expand Jackett search titles/languages.
+            seen = {title.casefold().strip() for title in final_titles}
+            alternatives = []
+            for _, title in aliases:
+                # Unlike search titles, preserve all meaningful bracket/number content.
+                clean = title.strip()
+                k = clean.casefold()
+                if clean and k not in seen:
+                    seen.add(k)
+                    alternatives.append(clean)
+            media.alternative_titles = alternatives
+            self.logger.info("[PERF][TMDB] titles=%s / alternatives=%s / seasons=%s",
+                             final_titles, len(alternatives), regular_count)
+            return media
+        finally:
+            for _, _, session in tmdb_results:
+                session.close()

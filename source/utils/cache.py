@@ -15,6 +15,9 @@ def search_cache(media):
     url = CACHER_URL + "getResult/" + media.type + "/"
 
     cache_search = media.__dict__.copy()
+    # Internal comparison metadata is not part of the external cache protocol.
+    cache_search.pop('alternative_titles', None)
+    cache_search.pop('regular_season_count', None)
     cache_search['title'] = cache_search['titles'][0]
     cache_search['language'] = cache_search['languages'][0]
 
