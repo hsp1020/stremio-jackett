@@ -39,6 +39,15 @@ def _store_detail(key, detail):
             _detail_cache.popitem(last=False)
 
 
+def _season_dates(data):
+    # Store compact ISO dates alongside existing season counts. Validation
+    # of completeness/ordering is request-local in ReleaseIdentity.
+    return tuple((s['season_number'], s['air_date']) for s in data.get('seasons', []) or []
+                 if isinstance(s, dict) and isinstance(s.get('season_number'), int)
+                 and s['season_number'] > 0 and isinstance(s.get('air_date'), str)
+                 and s['air_date'])
+
+
 def _detail_fields(data, media_type):
     if not isinstance(data, dict):
         return None
@@ -54,7 +63,7 @@ def _detail_fields(data, media_type):
     count = data.get('number_of_seasons')
     if not isinstance(count, int):
         count = len({n for n, _ in seasons if n > 0}) if seasons else None
-    return aliases, seasons, count
+    return aliases, seasons, count, _season_dates(data) if media_type != 'movie' else ()
 
 class TMDB(MetadataProvider):
     def __init__(self, config):
@@ -375,7 +384,9 @@ class TMDB(MetadataProvider):
                         data = dict(data, seasons=info.get("seasons", []),
                                     number_of_seasons=info.get("number_of_seasons"))
 
-            aliases, seasons, regular_count = detail if detail is not None else ((), (), None)
+            aliases, seasons, regular_count, season_dates = detail if detail is not None else ((), (), None, ())
+            if media_type != 'movie' and (direct or not season_dates):
+                season_dates = _season_dates(data) or season_dates
             if media_type != "movie" and (direct or not seasons):
                 seasons = tuple((s['season_number'], s['episode_count'])
                                 for s in data.get("seasons", []) or []
@@ -419,6 +430,7 @@ class TMDB(MetadataProvider):
                                season=f"S{current_season:02d}", episode=f"E{current_episode:02d}",
                                languages=final_languages, total_episodes=total_episodes)
                 media.regular_season_count = regular_count
+                media.season_dates = season_dates
 
             # Comparison-only: do not expand Jackett search titles/languages.
             seen = {title.casefold().strip() for title in final_titles}

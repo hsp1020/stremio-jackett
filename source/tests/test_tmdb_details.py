@@ -41,9 +41,9 @@ class MetadataTests(unittest.TestCase):
                 if '/find/' in parts.path:
                     return FakeResponse({'tv_results': [item]})
                 item.update(number_of_seasons=2, seasons=[
-                    {'season_number': 0, 'episode_count': 5},
-                    {'season_number': 1, 'episode_count': 25},
-                    {'season_number': 2, 'episode_count': 25},
+                    {'season_number': 0, 'episode_count': 5, 'air_date': '2008-12-01'},
+                    {'season_number': 1, 'episode_count': 25, 'air_date': '2009-01-01'},
+                    {'season_number': 2, 'episode_count': 25, 'air_date': '2011-01-01'},
                 ])
                 if params.get('append_to_response') == ['alternative_titles']:
                     item['alternative_titles'] = {'results': [
@@ -61,6 +61,7 @@ class MetadataTests(unittest.TestCase):
         self.assertIsNotNone(media)
         self.assertEqual(media.total_episodes, 26)
         self.assertEqual(media.regular_season_count, 2)
+        self.assertEqual(media.season_dates, ((1, '2009-01-01'), (2, '2011-01-01')))
         self.assertIn('示例剧集', media.titles)
         self.assertIn('Example Series 2', media.alternative_titles)
         self.assertNotIn('Example Series 2', media.titles)

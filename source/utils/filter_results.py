@@ -123,6 +123,9 @@ YEAR_RANGE_REGEX = re.compile(
 )
 
 CHINESE_SEASON_REGEX = re.compile(r'第\s*([0-9]{1,2}|[一二三四五六七八九十]{1,3})\s*季')
+_TEXT_SEASON_REGEX = re.compile(
+    r'(?i)(?:시즌|シーズン|(?<![A-Za-z0-9])seasons?)[ ._-]*(\d{1,2})(?!\d)'
+)
 CHINESE_RANGE_REGEX = re.compile(r'\[第\s*(\d{1,3})\s*[-~–—]\s*(\d{1,3})\s*集\s*\]')
 CHINESE_ALL_REGEX = re.compile(r'\[全\s*(\d{1,3})\s*集\s*\]')
 CHINESE_SINGLE_REGEX = re.compile(r'\[第\s*(\d{1,3})\s*集\s*\]')
@@ -400,8 +403,9 @@ def _shadow_result_key(item):
     return f'title:{getattr(item, "raw_title", "")}'
 
 def _matches_requested_episode(item, season, episode, total_episode, extra_episodes,
-                               override=False, identity=None):
-    parsed_seasons = item.parsed_data.seasons or []
+                               override=False, identity=None, effective_seasons=None):
+    parsed_seasons = (item.parsed_data.seasons or []
+                      if effective_seasons is None else effective_seasons)
     parsed_episodes = item.parsed_data.episodes or []
 
     if override:
@@ -428,7 +432,8 @@ def _matches_requested_episode(item, season, episode, total_episode, extra_episo
         episode in parsed_episodes or episode in extra_episodes
     )
 
-def filter_out_non_matching(items, season, episode, media: Optional[Media] = None, identity=None, overrides=None):
+def filter_out_non_matching(items, season, episode, media: Optional[Media] = None,
+                            identity=None, overrides=None, title_overrides=None):
     total_episode = None
     if isinstance(media, Series):
         total = getattr(media, 'total_episodes', None)
@@ -460,10 +465,65 @@ def filter_out_non_matching(items, season, episode, media: Optional[Media] = Non
                 override = identity.season_override(raw_title, set(item.parsed_data.seasons), requested_season)
                 if override and overrides is not None:
                     overrides.add(raw_title)
+            parsed_seasons = set(item.parsed_data.seasons or [])
+            parsed_episodes = item.parsed_data.episodes or []
+            effective_seasons = parsed_seasons
+            inferred = None
+            if identity is not None and not override:
+                inferred = identity.title_season(raw_title, item.parsed_data, chinese_to_arabic)
+                if inferred is not None:
+                    # Include raw season tokens, even if RTN omitted them.
+                    normalized = normalize(raw_title)
+                    explicit = parsed_seasons | {
+                        int(n) for n in _SHADOW_SEASON_TOKEN_REGEX.findall(normalized)}
+                    explicit.update(int(n) for n in _TEXT_SEASON_REGEX.findall(normalized))
+                    for token in CHINESE_SEASON_REGEX.findall(normalized):
+                        n = chinese_to_arabic(token)
+                        if n is not None:
+                            explicit.add(n)
+                    for match in _SHADOW_SEASON_RANGE_REGEX.finditer(normalized):
+                        explicit.update(_shadow_expand_range(int(match.group(1)), match.group(2), 99))
+                    if (not 1 <= inferred <= identity.regular_count
+                            or inferred != requested_season
+                            or (explicit and explicit != {inferred})):
+                        if diag is not None:
+                            diag.emit("REJECT_EPISODE", item, reason="TITLE_SEASON_MISMATCH",
+                                      requested_season=requested_season, inferred_season=inferred,
+                                      explicit_seasons=sorted(explicit))
+                        continue
+                    # A bare numbered title without episode/season evidence
+                    # must not become a new whole-season pack implicitly.
+                    if explicit or parsed_episodes or extra_episodes:
+                        effective_seasons = {inferred}
+                    else:
+                        inferred = None
+
             if _matches_requested_episode(
                 item, requested_season, requested_episode, total_episode, extra_episodes,
-                override, identity
+                override, identity, effective_seasons
             ):
+                cumulative = (requested_season > 0 and total_episode is not None
+                              and total_episode != requested_episode
+                              and (total_episode in parsed_episodes or total_episode in extra_episodes))
+                if (identity is not None and requested_season > 0 and not effective_seasons
+                        and not override and not cumulative
+                        and (requested_episode in parsed_episodes or requested_episode in extra_episodes)):
+                    # A season token can be present even when RTN omitted it.
+                    # Dates must never override an explicit season marker.
+                    normalized = normalize(raw_title)
+                    explicit_marker = (_SHADOW_SEASON_TOKEN_REGEX.search(normalized)
+                                       or _TEXT_SEASON_REGEX.search(normalized)
+                                       or CHINESE_SEASON_REGEX.search(normalized))
+                    detected = None if explicit_marker else identity.date_season(raw_title)
+                    if detected is not None and detected != requested_season:
+                        if diag is not None:
+                            diag.emit("REJECT_EPISODE", item, reason="DATE_SEASON_MISMATCH",
+                                      requested_season=requested_season, detected_season=detected)
+                        continue
+                # Keep title-only exceptions separate from episode overrides,
+                # including for duplicate results sharing an RTN object.
+                if inferred is not None and title_overrides is not None:
+                    title_overrides.add(raw_title)
                 filtered_items.append(item)
                 if (diag is not None and requested_episode != 1 and not override
                         and not item.parsed_data.seasons and not item.parsed_data.episodes
@@ -807,7 +867,8 @@ def remove_non_matching_title(items: List, titles: List[str], identity=None, ove
             'series'
         ).lower()
 
-        cache_key = (raw_title, media_type)
+        cache_key = (item.raw_title, raw_title, media_type,
+                     overrides is not None and item.raw_title in overrides)
 
         if cache_key in match_cache:
             matched, chinese_matched = match_cache[cache_key]
@@ -1302,9 +1363,11 @@ def filter_items(items, media, config, prefetch_callback=None, rtn_prewarm=None)
 
     shadow_rejected_titles = set()
     overrides = set()
+    title_overrides = set()
     media_year = get_media_year(media)
     identity = ReleaseIdentity(media.titles, getattr(media, 'alternative_titles', ()),
-                               media_year, getattr(media, 'regular_season_count', None))
+                               media_year, getattr(media, 'regular_season_count', None),
+                               getattr(media, 'season_dates', ()))
 
     def check_override(raw_title, seasons, requested):
         if identity.season_override(raw_title, seasons, requested):
@@ -1444,6 +1507,7 @@ def filter_items(items, media, config, prefetch_callback=None, rtn_prewarm=None)
             media=media,
             identity=identity,
             overrides=overrides,
+            title_overrides=title_overrides,
         )
         logger.info(
             f"[PERF][FILTER] episode_match: "
@@ -1462,7 +1526,7 @@ def filter_items(items, media, config, prefetch_callback=None, rtn_prewarm=None)
         items,
         media.titles,
         identity=identity,
-        overrides=overrides,
+        overrides=overrides | title_overrides,
     )
     logger.info(
         f"[PERF][FILTER] title_match: "

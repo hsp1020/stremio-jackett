@@ -17,11 +17,12 @@ HK2 = ['搞笑一家人2', 'High Kick Through The Roof', '지붕뚫고 하이킥
 PACK = '【更多无水印蓝光原盘请访问 www.BBSDDS.com】搞笑一家人2.High.Kick.S02.2009.Amazon.WEB-DL.1080p.H264.DDP-TAG'
 
 
-def series(titles, year, season, episode, absolute=None, aliases=(), count=None):
+def series(titles, year, season, episode, absolute=None, aliases=(), count=None, dates=()):
     media = Series('test', titles, f'S{season:02d}', f'E{episode:02d}',
                    ['en'], str(year), absolute)
     media.alternative_titles = list(aliases)
     media.regular_season_count = count
+    media.season_dates = dates
     return media
 
 
@@ -136,6 +137,106 @@ class ReleaseFilterTests(unittest.TestCase):
         self.check(media, 'Unrelated Series', False, imdb=True)
         self.check(series(HK2, 2009, 2, 6, 31, count=2),
                    'High.Kick.Through.The.Roof.S01E31.720p', True)
+
+    def test_numbered_season_titles_and_dates(self):
+        titles = ['굿파트너', 'Good Partner', '好搭档']
+        aliases = ['굿파트너 2', '굿파트너2', 'Good Partner 2']
+        dates = ((1, '2024-07-12'), (2, '2026-11-20'))
+
+        def media(s, e, absolute=None, season_dates=dates):
+            return series(titles, 2024, s, e, absolute, aliases, 2, season_dates)
+
+        actual = (
+            '【更多高清影视请访问 www.9BT0.com】好搭档2[第01-02集][中文字幕].Good.Partner.S02.1080p.HamiVideo.WEB-DL.AAC2.0.H.264-BlackTV',
+            '【更多高清影视请访问 www.2BT0.com】好搭档2[第01集][中文字幕].Good.Partner.S02.1080p.WEB-DL.AAC2.0.H.264-BlackTV',
+            '【更多高清影视请访问 www.9BT0.com】好搭档2[第01-02集][简繁英字幕].Good.Partner.S02.1080p.Viu.WEB-DL.AAC2.0.H.264-BlackTV',
+        )
+        numbered = actual + (
+            '굿파트너2.E01.1080p', '굿파트너 2.E01.1080p',
+            '굿파트너 시즌2.E01.261120.720p-NEXT',
+            '굿파트너시즌2.E01.1080p', '굿파트너 2.1화.720p',
+            '굿파트너2.01회.1080p', '好搭档2[第01集].1080p',
+            '好搭档２[第01集].1080p', '好搭档第2季[第01集].1080p',
+            '好搭档第二季[第01集].1080p',
+            '好搭档2[第01-02集].Good.Partner.1080p',
+            'Good.Partner.好搭档2.S02E01.1080p',
+            'Good.Partner.2.E01.1080p', 'Good Partner Season 2 E01',
+        )
+        for raw in numbered:
+            with self.subTest(raw=raw):
+                self.check(media(2, 1, 17), raw, True)
+                self.check(media(1, 1, 1), raw, False)
+        self.check(media(0, 1), '굿파트너2.E01.1080p', False)
+        for raw in ('굿파트너2.S01E01.1080p', '굿파트너2.S03E01.1080p',
+                    '굿파트너3.E01.1080p', '굿파트너2.E02.1080p',
+                    '好搭档3.Good.Partner.S02E01.1080p'):
+            self.check(media(2, 1, 17), raw, False)
+        self.check(media(1, 1, 1), '굿파트너2.S01E01.1080p', False)
+        self.check(media(1, 1, 1), '굿파트너2.E01.1080p', False, imdb=True)
+        self.check(media(2, 2, 18), actual[0], True)
+        self.check(media(2, 2, 18), actual[1], False)
+        self.check(media(2, 3, 19), actual[2], False)
+
+        old = (
+            '굿파트너.E02.240713.1080p-CJH.mp4',
+            '굿파트너.E02.240713.1080p-NEXT.mp4',
+            '굿파트너.E02.240713.720p-NEXT.mp4',
+            '굿파트너.E02.20240713.1080p',
+            '굿파트너.E02.2024-07-13.1080p',
+            'Good.Partner.2024.E02.1080p',
+            '好搭档.Good.Partner.2024.EP01-02.HD1080P',
+            '好搭档.Good.Partner.2024.EP01-16.HD1080P',
+        )
+        new = (
+            '굿파트너.E02.261121.1080p', '굿파트너.E02.20261121.1080p',
+            '굿파트너.E02.2026-11-21.1080p', 'Good.Partner.2026.E02.1080p',
+        )
+        for raw in old + new:
+            with self.subTest(raw=raw):
+                self.check(media(1, 2, 2), raw, raw in old)
+                self.check(media(2, 2, 18), raw, raw in new)
+        for raw in ('굿파트너.E02.1080p', 'Good.Partner.E02.1080p',
+                    '굿파트너.Good Partner.E02.1080p.NF-Sniper.mkv'):
+            self.check(media(1, 2, 2), raw, True)
+            self.check(media(2, 2, 18), raw, True)
+        self.check(media(2, 1, 17), '굿파트너.E01.261119.1080p', True)
+        self.check(media(2, 1, 17), '굿파트너.E01.261120.1080p', True)
+        self.check(media(1, 1, 1), '굿파트너.E01.261120.1080p', False)
+        self.check(media(2, 2, 18, ()), old[0], True)
+        self.check(media(2, 2, 18, dates[:1]), old[0], True)
+        self.check(media(2, 1, 17), 'Good.Partner.S02.COMPLETE.1080p', True)
+        self.check(media(1, 6, 6), 'Good.Partner.S01.COMPLETE.1080p', True)
+        self.check(media(2, 1, 17), '굿파트너.E17.1080p', True)
+        self.check(media(2, 2, 18), '굿파트너.E18.1080p', True)
+        self.check(media(2, 1, 17), 'Good.Partner.S02E17.1080p', True)
+        self.check(media(2, 2, 18), 'Good.Partner.2024.S02E02.1080p', True)
+        self.check(media(2, 2, 18), 'Good.Partner.E18.240713.1080p', True)
+
+        # The same raw title can share one RTN parse across results.
+        items = []
+        for raw in (actual[0], actual[0], actual[1], '好搭档2[第03集].1080p'):
+            item = JackettResult()
+            item.raw_title = raw
+            item.type = 'series'
+            item.languages = ['en']
+            item.seeders = 1
+            item.size = 1000
+            items.append(item)
+        self.assertEqual(len(filter_items(items, media(2, 2, 18), CONFIG)), 2)
+
+    def test_season_date_fallbacks(self):
+        from utils.release_identity import ReleaseIdentity
+        dates = ((1, '2024-01-01'), (2, '2024-07-01'))
+        identity = ReleaseIdentity(['Example'], regular_count=2, season_dates=dates)
+        self.assertIsNone(identity.date_season('Example.2024.E01'))
+        self.assertIsNone(identity.date_season('Example.E01.240230'))
+        self.assertIsNone(identity.date_season('Example.E01.240101.240701'))
+        self.assertIsNone(identity.date_season('Example.E01.240630'))
+        self.assertEqual(identity.date_season('Example.E01.240701'), 2)
+        self.assertIsNone(ReleaseIdentity(['Example'], regular_count=2,
+                          season_dates=((1, '2024-01-01'),)).date_season('Example.E01.240101'))
+        self.assertIsNone(ReleaseIdentity(['Example'], regular_count=2,
+                          season_dates=((1, '2024-07-01'), (2, '2024-01-01'))).date_season('Example.E01.240101'))
 
     def test_numeric_titles(self):
         self.check(series(['24'], 2001, 1, 1), '24.S01E01.1080p', True)

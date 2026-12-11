@@ -1,6 +1,7 @@
 """Request-local release identity checks, independent of search query generation."""
 import re
 import unicodedata
+from datetime import date
 
 _YEAR = re.compile(r'(?<![A-Za-z0-9])((?:18|19|20)\d{2})(?![A-Za-z0-9])')
 _YEAR_UNIT = re.compile(r'\s*[년年]')
@@ -17,6 +18,16 @@ _CONTENT = re.compile(r'(?i)(?<![A-Za-z0-9])(?:O[ ._-]*S[ ._-]*T|soundtrack)(?![
 _COMPLETE = re.compile(r'(?i)(?:[\s._-]+(?:complete|batch|pack)|完|완)$')
 _WEB = re.compile(r'(?i)^\s*www\.[\w.-]+\.[a-z]{2,}\s*')
 _NUMBERED = re.compile(r'(\d+)\s*$')
+_SEASON_SUFFIX = re.compile(
+    r'(?:season|시즌|シーズン)?([0-9]{1,2})'
+    r'|第([0-9]{1,2}|[一二三四五六七八九十]{1,3})季'
+)
+_DATE_TOKEN = re.compile(
+    r'(?<![A-Za-z0-9])(?:(?P<year>(?:19|20)\d{2})[._-]?'
+    r'(?P<month>0[1-9]|1[0-2])[._-]?(?P<day>0[1-9]|[12]\d|3[01])'
+    r'|(?P<yy>\d{2})(?P<mm>0[1-9]|1[0-2])(?P<dd>0[1-9]|[12]\d|3[01]))'
+    r'(?![A-Za-z0-9])'
+)
 
 
 
@@ -53,7 +64,7 @@ def _title_pattern(title):
 
 
 class ReleaseIdentity:
-    def __init__(self, titles, aliases=(), year=None, regular_count=None):
+    def __init__(self, titles, aliases=(), year=None, regular_count=None, season_dates=()):
         self.titles = tuple(dict.fromkeys(t for t in (*titles, *aliases) if t and title_key(t)))
         self.keys = {title_key(t) for t in self.titles}
         self.primary_keys = {title_key(t) for t in titles if t and title_key(t)}
@@ -69,6 +80,22 @@ class ReleaseIdentity:
                     (title_key(title), title_key(title[:m.start()])))
         self._inspected = {}
         self._years = {}
+        self._title_seasons = {}
+        self._season_bases = None
+        self._date_seasons = {}
+        self._season_dates = ()
+        self._date_title_patterns = ()
+        if isinstance(regular_count, int) and regular_count >= 2 and season_dates:
+            try:
+                source = season_dates.items() if isinstance(season_dates, dict) else season_dates
+                dates = sorted((n, date.fromisoformat(d)) for n, d in source)
+                if ([n for n, _ in dates] == list(range(1, regular_count + 1))
+                        and all(a[1] < b[1] for a, b in zip(dates, dates[1:]))):
+                    self._season_dates = tuple(dates)
+                    self._date_title_patterns = tuple(
+                        _title_pattern(t) for t in self.titles if _DATE_TOKEN.search(normalize(t)))
+            except (TypeError, ValueError):
+                pass
 
     def is_nonvideo(self, raw):
         # A video/season pack can contain a soundtrack as an extra.
@@ -163,6 +190,103 @@ class ReleaseIdentity:
         if core in self.keys or (not core and bracket):
             return True
         return any(core.startswith(k) and core[len(k):] in self.keys for k in self.keys)
+
+    def title_season(self, raw, parsed, chinese_number):
+        """Infer a season from an exact known title plus an ordinal, not a fuzzy match.
+
+        Exact primary titles remain protected; comparison aliases must not
+        bypass the season check merely because they include a season suffix.
+        A negative value denotes conflicting title ordinals.
+        """
+        if not isinstance(self.regular_count, int) or self.regular_count < 2:
+            return None
+        core, _ = self.core(raw, parsed)
+        if core in self._title_seasons:
+            return self._title_seasons[core]
+        found = set()
+
+        def suffix_number(suffix):
+            match = _SEASON_SUFFIX.fullmatch(suffix)
+            if not match:
+                return None
+            token = match.group(1) or match.group(2)
+            return int(token) if token.isdigit() else chinese_number(token)
+
+        if (core and core not in self.primary_keys
+                and not any(core.startswith(k) and core[len(k):] in self.primary_keys
+                            for k in self.primary_keys)):
+            # Do not interpret a second suffix on an already numbered alias
+            # as a new season (e.g. Base 23 via the alias Base 2).
+            if self._season_bases is None:
+                self._season_bases = self.primary_keys | {
+                    k for k in self.keys if not any(
+                        k.startswith(p) and suffix_number(k[len(p):]) is not None
+                        for p in self.primary_keys if k != p)
+                }
+            bases = self._season_bases
+            variants = {core}
+            for other in self.keys:
+                if core.startswith(other) and len(core) > len(other):
+                    variants.add(core[len(other):])
+                if core.endswith(other) and len(core) > len(other):
+                    variants.add(core[:-len(other)])
+            # Match complete title components, with or without a second
+            # translated title in either order.
+            for value in variants:
+                for base in bases:
+                    if value.startswith(base):
+                        number = suffix_number(value[len(base):])
+                        if number is not None:
+                            found.add(number)
+        result = next(iter(found)) if len(found) == 1 else (-1 if found else None)
+        self._title_seasons[core] = result
+        return result
+
+    def date_season(self, raw):
+        """Secondary evidence only, for unscoped local episode candidates."""
+        if not self._season_dates:
+            return None
+        if raw in self._date_seasons:
+            return self._date_seasons[raw]
+        value = normalize(raw)
+        protected = [m.span() for p in self._date_title_patterns for m in p.finditer(value)]
+        matches = [m for m in _DATE_TOKEN.finditer(value) if not any(
+            a <= m.start() and m.end() <= b for a, b in protected)]
+        result = None
+        if matches:
+            dates = set()
+            for m in matches:
+                try:
+                    if m.group('year'):
+                        dates.add(date(int(m.group('year')), int(m.group('month')), int(m.group('day'))))
+                    else:
+                        dates.add(date(2000 + int(m.group('yy')), int(m.group('mm')), int(m.group('dd'))))
+                except ValueError:
+                    # An invalid or ambiguous date must not trigger year fallback.
+                    dates.clear()
+                    break
+            if len(dates) == 1:
+                aired = next(iter(dates))
+                if not any((aired - start).days == -1 for _, start in self._season_dates[1:]):
+                    result = next((n for n, start in reversed(self._season_dates)
+                                   if aired >= start), None)
+        else:
+            years = {int(m.group(1)) for m in self.years(raw)}
+            if len(years) == 1:
+                year = next(iter(years))
+                # A bare year cannot distinguish seasons beginning in that year.
+                if sum(start.year == year for _, start in self._season_dates) <= 1:
+                    candidates = []
+                    for i, (n, start) in enumerate(self._season_dates):
+                        if i + 1 < len(self._season_dates):
+                            if start.year <= year < self._season_dates[i + 1][1].year:
+                                candidates.append(n)
+                        elif year == start.year:
+                            candidates.append(n)
+                    if len(candidates) == 1:
+                        result = candidates[0]
+        self._date_seasons[raw] = result
+        return result
 
     def is_unnumbered_season_candidate(self, raw, parsed=None):
         # Extend only the old no-season/no-episode fallback.
