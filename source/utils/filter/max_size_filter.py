@@ -1,5 +1,6 @@
 from utils.filter.base_filter import BaseFilter
 from utils.logger import setup_logger
+from utils.diagnostics import trace
 
 logger = setup_logger(__name__)
 
@@ -19,6 +20,8 @@ class MaxSizeFilter(BaseFilter):
                 size = 0  # Unknown size: do not silently discard the result.
             if size <= max_bytes:
                 filtered_data.append(torrent)
+            else:
+                trace("REJECT_SIZE", torrent, size_bytes=size, max_bytes=max_bytes)
         return filtered_data
 
     def can_filter(self):

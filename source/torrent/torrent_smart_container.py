@@ -11,6 +11,7 @@ from torrent.torrent_item import TorrentItem
 from utils.cache import cache_results
 from utils.general import season_episode_in_filename
 from utils.logger import setup_logger
+from utils.diagnostics import current_diagnostics
 from jackett.jackett_indexer import JackettIndexer
 from jackett.jackett_result import JackettResult
 
@@ -191,6 +192,7 @@ class TorrentSmartContainer:
 
     def __build_items_dict_by_infohash(self, items: List[TorrentItem]):
         items_dict = {}
+        diag = current_diagnostics()
         for item in items:
             if item.info_hash:
                 unique_key = item.info_hash
@@ -202,6 +204,14 @@ class TorrentSmartContainer:
             previous = items_dict.get(unique_key)
             if previous is None or int(item.seeders or 0) > int(previous.seeders or 0):
                 items_dict[unique_key] = item
+                if previous is not None and diag is not None:
+                    diag.emit("DEDUP", previous, kept_id=id(item), kept_title=item.raw_title,
+                              kept_indexer=item.indexer, kept_seeders=item.seeders,
+                              removed_seeders=previous.seeders, reason="MORE_SEEDERS")
+            elif diag is not None:
+                diag.emit("DEDUP", item, kept_id=id(previous), kept_title=previous.raw_title,
+                          kept_indexer=previous.indexer, kept_seeders=previous.seeders,
+                          removed_seeders=item.seeders, reason="EXISTING_SEEDERS")
 
         self.logger.info(f"중복 제거 완료: {len(items_dict)} / {len(items)}")
         return items_dict

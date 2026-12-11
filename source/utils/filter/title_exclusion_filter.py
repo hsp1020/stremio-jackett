@@ -1,5 +1,6 @@
 from utils.filter.base_filter import BaseFilter
 from utils.logger import setup_logger
+from utils.diagnostics import trace
 
 logger = setup_logger(__name__)
 
@@ -14,6 +15,7 @@ class TitleExclusionFilter(BaseFilter):
         for stream in data:
             for keyword in excluded_keywords:
                 if keyword in (stream.raw_title or '').upper():
+                    trace("REJECT_KEYWORD", stream, keyword=keyword)
                     break
             else:
                 filtered_items.append(stream)

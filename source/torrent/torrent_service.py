@@ -17,6 +17,7 @@ from torrent.torrent_item import TorrentItem
 from utils.general import get_info_hash_from_magnet
 from utils.general import season_episode_in_filename
 from utils.logger import setup_logger
+from utils.diagnostics import current_diagnostics
 
 MAX_WORKERS = 200
 REQUEST_TIMEOUT = 4
@@ -34,6 +35,7 @@ def get_thread_session():
 class TorrentService:
     def __init__(self, media=None):
         self.logger = setup_logger(__name__)
+        self._diag = current_diagnostics()
         self._media = media
 
         self._prefetch_executor = None
@@ -229,7 +231,9 @@ class TorrentService:
             return []
 
         with ThreadPoolExecutor(max_workers=MAX_WORKERS) as executor:
-            futures = [executor.submit(self.__process_single, result) for result in results]
+            futures = {executor.submit(self.__process_single, result): result for result in results} if self._diag is not None else [
+                executor.submit(self.__process_single, result) for result in results
+            ]
 
             success_count = 0
             fail_count = 0
@@ -240,10 +244,18 @@ class TorrentService:
                     if item:
                         torrent_items_result.append(item)
                         success_count += 1
+                        if self._diag is not None:
+                            self._diag.emit("CONVERT", item, source_id=id(futures[future]),
+                                            has_hash=bool(item.info_hash), has_magnet=bool(item.magnet),
+                                            direct_file_index=getattr(item, "direct_file_index", None))
                     else:
                         fail_count += 1
+                        if self._diag is not None:
+                            self._diag.emit("REJECT_CONVERT", futures[future], reason="NO_ITEM")
                 except Exception as e:
                     fail_count += 1
+                    if self._diag is not None:
+                        self._diag.emit("REJECT_CONVERT", futures[future], error=type(e).__name__)
                     self.logger.error(f"Error processing torrent: {e}")
 
         self.logger.debug(f"[TorrentService] 변환 완료. 성공: {success_count}, 실패/스킵: {fail_count}, 총 반환: {len(torrent_items_result)}")
@@ -331,16 +343,16 @@ class TorrentService:
                 self.logger.info(
                     f"[PERF][TorrentService] WEB ITEM: "
                     f"indexer={getattr(torrent_item, 'indexer', None)} / "
-                    f"title={getattr(torrent_item, 'raw_title', None)} / "
-                    f"link={getattr(torrent_item, 'link', None)} / "
-                    f"detail={getattr(torrent_item, 'detail_link', None)}"
+                    f"title={getattr(torrent_item, 'raw_title', None)}"
                 )
 
             session = get_thread_session()
             return self.__process_web_url(torrent_item, session)
 
         except Exception as e:
-            self.logger.error(f"Unexpected error in __process_single: {e}")
+            if self._diag is not None:
+                self._diag.emit("CONVERT_ERROR", result, error=type(e).__name__)
+            self.logger.error("Unexpected error in __process_single: %s", type(e).__name__)
             return None
 
     def __process_web_url(self, result: TorrentItem, session: requests.Session):
@@ -396,6 +408,8 @@ class TorrentService:
                 f"status={prefetched_status}"
             )
 
+            if self._diag is not None:
+                self._diag.emit("CONVERT_PREFETCH", result, http=prefetched_status, has_magnet=bool(prefetched_magnet))
             if prefetched_magnet:
                 result.magnet = prefetched_magnet
                 return self.__process_magnet(result)
@@ -426,12 +440,16 @@ class TorrentService:
                         self._perf["http_requests"] += 1
                         self._perf["http_sum"] += elapsed
                         self._perf["http_max"] = max(self._perf["http_max"], elapsed)
-                except requests.RequestException:
+                except requests.RequestException as exc:
+                    if self._diag is not None:
+                        self._diag.emit("CONVERT_HTTP_ERROR", result, error=type(exc).__name__)
                     with self._perf_lock:
                         self._perf["http_errors"] += 1
                     break
 
                 try:
+                    if self._diag is not None:
+                        self._diag.emit("CONVERT_HTTP", result, http=response.status_code)
                     if response.status_code in (301, 302, 303, 307, 308):
                         with self._perf_lock:
                             self._perf["redirects"] += 1
@@ -463,6 +481,8 @@ class TorrentService:
                                 break
                             chunks.append(chunk)
                         if oversized:
+                            if self._diag is not None:
+                                self._diag.emit("CONVERT_UNRESOLVED", result, reason="OVERSIZED_RESPONSE", max_bytes=max_bytes)
                             self.logger.warning("Torrent URL response exceeded %s bytes", max_bytes)
                             break
                         content = b''.join(chunks)
@@ -489,7 +509,9 @@ class TorrentService:
                     response.close()
 
         except Exception as e:
-            self.logger.debug(f"Failed to process URL {result.link}: {e}")
+            if self._diag is not None:
+                self._diag.emit("CONVERT_ERROR", result, error=type(e).__name__)
+            self.logger.debug("Failed to process torrent URL: %s", type(e).__name__)
 
         return result
 
@@ -498,6 +520,8 @@ class TorrentService:
         try:
             metadata = bencode.bdecode(torrent_file)
         except Exception as e:
+            if self._diag is not None:
+                self._diag.emit("CONVERT_ERROR", result, reason="BDECODE", error=type(e).__name__)
             self.logger.error(f"Error decoding torrent file: {e}")
             return result
 

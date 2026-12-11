@@ -13,6 +13,7 @@ from models.movie import Movie
 from models.series import Series
 from utils.detection import detect_languages
 from utils.logger import setup_logger
+from utils.diagnostics import current_diagnostics
 
 class _LazyParsedData:
     """Compatibility proxy that defers RTN parsing until parsed metadata is accessed."""
@@ -78,6 +79,7 @@ class JackettService:
 
     def __init__(self, config):
         self.logger = setup_logger(__name__)
+        self._diag = current_diagnostics()
         self._indexers = None
         self.__api_key = config['jackettApiKey']
         self.__base_url = f"{config['jackettHost']}/api/v2.0"
@@ -165,6 +167,8 @@ class JackettService:
     ):
         self.logger.info("Started Jackett search for " + media.type + " " + media.titles[0])
         indexers = self.get_indexers()
+        if self._diag is not None:
+            self._diag.emit("INDEXERS", indexers=[i.id for i in indexers])
         threads = []
 
         results_queue = queue.Queue()
@@ -197,10 +201,12 @@ class JackettService:
                     f"({time.time() - start_time:.2f}s)"
                 )
             except Exception as e:
-                self.logger.error(f"Error search thread {indexer.title}: {e}")
+                if self._diag is not None:
+                    self._diag.emit("SEARCH_ERROR", indexer=indexer.id, error=type(e).__name__)
+                self.logger.error("Error search thread %s: %s", indexer.title, type(e).__name__)
 
         for indexer in indexers:
-            thread = threading.Thread(target=thread_target, args=(media, indexer))
+            thread = threading.Thread(target=thread_target, args=(media, indexer), name=f"jackett-{indexer.id}")
             thread.daemon = True
             threads.append(thread)
             thread.start()
@@ -248,6 +254,9 @@ class JackettService:
                 break
 
             if elapsed >= self.SEARCH_TIMEOUT:
+                if self._diag is not None:
+                    self._diag.emit("TIMEOUT", elapsed=elapsed,
+                                    pending=[t.name for t in threads if t.is_alive()])
                 self.logger.info(
                     f"[SmartWait] Timeout reached ({elapsed:.2f}s). "
                     "Returning collected results."
@@ -272,6 +281,12 @@ class JackettService:
             else:
                 year_results.extend(queued_item)
 
+        if self._diag is not None:
+            for item in year_results:
+                self._diag.emit("COLLECTED", item, group="regular")
+            for item in no_year_results:
+                self._diag.emit("COLLECTED", item, group="no_year")
+            self._diag.emit("COLLECTION_END", regular=len(year_results), no_year=len(no_year_results))
         perf_queue_done = time.perf_counter()
         self.logger.info(
             f"[PERF] Queue drain: "
@@ -301,6 +316,10 @@ class JackettService:
                     f"{self.MOVIE_NO_YEAR_MERGE_THRESHOLD}; "
                     f"discarded={len(no_year_results)}"
                 )
+                if self._diag is not None:
+                    for item in no_year_results:
+                        self._diag.emit("REJECT_NO_YEAR", item, unique_year=len(year_unique_keys),
+                                        threshold=self.MOVIE_NO_YEAR_MERGE_THRESHOLD)
                 results = year_results
         else:
             results = year_results
@@ -358,6 +377,8 @@ class JackettService:
     ):
         tasks = self._deduplicate_search_tasks(tasks)
         if not tasks:
+            if self._diag is not None:
+                self._diag.emit("SEARCH_SKIPPED", indexer=indexer.id, reason="NO_TASKS")
             return
 
         def process_and_count(new_results, result_tag=None):
@@ -391,17 +412,26 @@ class JackettService:
                     futures[future] = (
                         result_tag,
                         bool(params.get(self.IMDB_ID_PARAM)),
+                        name,
                     )
 
                 for future in as_completed(futures):
                     try:
                         data = future.result()
-                        result_tag, is_imdb_id_search = futures[future]
+                        result_tag, is_imdb_id_search, pattern = futures[future]
                         if is_imdb_id_search and data:
                             for item in data:
                                 item.imdb_id_search = True
                         process_and_count(data, result_tag)
+                        if self._diag is not None:
+                            self._diag.emit("SEARCH_RESULT", indexer=indexer.id, pattern=pattern, count=len(data))
+                            for item in data:
+                                self._diag.emit("RAW", item, pattern=pattern, search_indexer=indexer.id,
+                                                imdb_id_search=is_imdb_id_search)
                     except Exception as e:
+                        if self._diag is not None:
+                            self._diag.emit("SEARCH_TASK_ERROR", indexer=indexer.id,
+                                            pattern=futures[future][2], error=type(e).__name__)
                         self.logger.error(f"Error in parallel search task: {e}")
 
     def __search_movie_indexer(
@@ -431,6 +461,8 @@ class JackettService:
             search_mode = 'search'
             has_imdb_search_capability = False
         else:
+            if self._diag is not None:
+                self._diag.emit("SEARCH_SKIPPED", indexer=indexer.id, reason="UNSUPPORTED_SEARCH")
             self.logger.info("Indexer %s has no supported movie or general search", indexer.title)
             return
 
@@ -473,12 +505,23 @@ class JackettService:
         def search_with_params(params_dict, search_type):
             try:
                 url = f"{self.__base_url}/indexers/{indexer.id}/results/torznab/api"
+                if self._diag is not None:
+                    self._diag.emit("SEARCH_START", indexer=indexer.id, pattern=search_type,
+                                    params={k: params_dict[k] for k in ("t", "q", "cat", "year", "season", "ep", "imdbid") if k in params_dict})
                 response = self._search_torznab_request(url, params_dict)
-                self.logger.debug(f"[Jackett][Movie][{search_type}] URL: {response.request.url}")
+                self.logger.debug("[Jackett][Movie][%s] indexer=%s", search_type, indexer.id)
+                if self._diag is not None:
+                    self._diag.emit("SEARCH", indexer=indexer.id, pattern=search_type,
+                                    params={k: params_dict[k] for k in ("t", "q", "cat", "year", "season", "ep", "imdbid") if k in params_dict},
+                                    http=response.status_code)
                 response.raise_for_status()
                 return self.__get_torrent_links_from_xml(response.text)
             except Exception as e:
-                self.logger.error(f"Movie search [{search_type}] failed for {indexer.title}: {e}")
+                if self._diag is not None:
+                    self._diag.emit("SEARCH_ERROR", indexer=indexer.id, pattern=search_type,
+                                    params={k: params_dict[k] for k in ("t", "q", "cat", "year", "season", "ep", "imdbid") if k in params_dict},
+                                    error=type(e).__name__)
+                self.logger.error("Movie search [%s] failed for %s: %s", search_type, indexer.title, type(e).__name__)
                 return []
 
         if imdb_only:
@@ -578,6 +621,8 @@ class JackettService:
             search_mode = 'search'
             has_imdb_search_capability = False
         else:
+            if self._diag is not None:
+                self._diag.emit("SEARCH_SKIPPED", indexer=indexer.id, reason="UNSUPPORTED_SEARCH")
             self.logger.info("Indexer %s has no supported TV or general search", indexer.title)
             return
 
@@ -623,12 +668,23 @@ class JackettService:
         def search_pattern(params_dict, pattern_name):
             try:
                 url = f"{self.__base_url}/indexers/{indexer.id}/results/torznab/api"
+                if self._diag is not None:
+                    self._diag.emit("SEARCH_START", indexer=indexer.id, pattern=pattern_name,
+                                    params={k: params_dict[k] for k in ("t", "q", "cat", "year", "season", "ep", "imdbid") if k in params_dict})
                 response = self._search_torznab_request(url, params_dict)
-                self.logger.debug(f"[Jackett][Series][{pattern_name}] URL: {response.request.url}")
+                self.logger.debug("[Jackett][Series][%s] indexer=%s", pattern_name, indexer.id)
+                if self._diag is not None:
+                    self._diag.emit("SEARCH", indexer=indexer.id, pattern=pattern_name,
+                                    params={k: params_dict[k] for k in ("t", "q", "cat", "year", "season", "ep", "imdbid") if k in params_dict},
+                                    http=response.status_code)
                 response.raise_for_status()
                 return self.__get_torrent_links_from_xml(response.text)
             except Exception as e:
-                self.logger.error(f"Series search [{pattern_name}] failed for {indexer.title}: {e}")
+                if self._diag is not None:
+                    self._diag.emit("SEARCH_ERROR", indexer=indexer.id, pattern=pattern_name,
+                                    params={k: params_dict[k] for k in ("t", "q", "cat", "year", "season", "ep", "imdbid") if k in params_dict},
+                                    error=type(e).__name__)
+                self.logger.error("Series search [%s] failed for %s: %s", pattern_name, indexer.title, type(e).__name__)
                 return []
 
         def create_params(base_params, title, suffix):
@@ -775,6 +831,8 @@ class JackettService:
             all_search_tasks.append((params_title_only, f"Title-{lang}"))
 
         if not all_search_tasks:
+            if self._diag is not None:
+                self._diag.emit("SEARCH_SKIPPED", indexer=indexer.id, reason="NO_TASKS")
             self.logger.warning(f"No search tasks for {indexer.title}. Skipping.")
             return
 
@@ -933,10 +991,15 @@ class JackettService:
                 except (TypeError, ValueError):
                     seeders_value = 0
                 if seeders_value < 0:
+                    if self._diag is not None:
+                        self._diag.emit("REJECT_XML", result, reason="NEGATIVE_SEEDERS", seeders=seeders_value)
                     continue
                 result.seeders = str(seeders_value)
                 result_list.append(result)
             except (AttributeError, KeyError, TypeError, ValueError) as exc:
+                if self._diag is not None:
+                    self._diag.emit("REJECT_XML", reason="MALFORMED_ITEM", title=item.findtext("title"),
+                                    indexer=item.findtext("jackettindexer"), error=type(exc).__name__)
                 self.logger.warning("Skipping malformed Torznab result: %s", exc)
 
         elapsed = time.perf_counter() - parse_started

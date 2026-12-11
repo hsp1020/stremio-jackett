@@ -33,6 +33,7 @@ from utils.filter_results import (
 )
 from utils.filter.results_per_quality_filter import ResultsPerQualityFilter
 from utils.logger import setup_logger
+from utils.diagnostics import diagnostic_request, current_diagnostics, trace
 from utils.parse_config import parse_config
 from utils.stremio_parser import parse_to_stremio_streams
 from utils.string_encoding import decodeb64
@@ -136,6 +137,12 @@ async def get_results(config: str, stream_type: str, stream_id: str, request: Re
 
 
 def _get_results_sync(config: str, stream_type: str, stream_id: str, request: Request):
+    with diagnostic_request(stream_type, stream_id):
+        return _get_results_impl(config, stream_type, stream_id, request)
+
+
+def _get_results_impl(config: str, stream_type: str, stream_id: str, request: Request):
+    diag = current_diagnostics()
     logger.info(f"==== NEW REQUEST ARRIVED: {stream_type} | ID: {stream_id} ====")
     jackett_service = None
     start = time.time()
@@ -167,6 +174,7 @@ def _get_results_sync(config: str, stream_type: str, stream_id: str, request: Re
 
     media = metadata_provider.get_metadata(stream_id, stream_type)
     if media is None:
+        trace("METADATA_UNAVAILABLE")
         logger.warning("Metadata unavailable for %s %s", stream_type, stream_id)
         return {"streams": []}
 
@@ -176,6 +184,11 @@ def _get_results_sync(config: str, stream_type: str, stream_id: str, request: Re
     )
 
     logger.info("Got media and properties: " + str(media.titles))
+    if diag is not None:
+        diag.emit("METADATA", titles=media.titles, languages=media.languages,
+                  year=getattr(media, "year", None), season=getattr(media, "season", None),
+                  episode=getattr(media, "episode", None), total_episode=getattr(media, "total_episodes", None),
+                  max_results=config['maxResults'], torrenting=config['torrenting'], debrid=config['debrid'])
 
     debrid_service = get_debrid_service(config)
 
@@ -188,6 +201,9 @@ def _get_results_sync(config: str, stream_type: str, stream_id: str, request: Re
         cached_results = search_cache(media)
         cached_results = [JackettResult().from_cached_item(torrent, media) for torrent in cached_results]
         logger.info("Got " + str(len(cached_results)) + " cached results")
+        if diag is not None:
+            for item in cached_results:
+                diag.emit("CACHE_RAW", item)
 
         if len(cached_results) > 0:
             logger.info("Filtering cached results")
@@ -246,6 +262,10 @@ def _get_results_sync(config: str, stream_type: str, stream_id: str, request: Re
         logger.info("Filtered Jackett results")
 
         search_results.extend(filtered_jackett_search_results)
+    elif diag is not None:
+        diag.emit("SEARCH_SKIPPED", community=COMMUNITY_VERSION,
+                  jackett_enabled=bool(config['jackett']), cache_matches=len(search_results),
+                  max_results=config['maxResults'])
 
     logger.debug("Converting result to TorrentItems (results: " + str(len(search_results)) + ")")
 
@@ -287,6 +307,7 @@ def _get_results_sync(config: str, stream_type: str, stream_id: str, request: Re
 
     results = sort_items(torrent_smart_container.get_items(), config)
     # Re-apply across cached and live results so the per-quality limit is global.
+    trace("FILTER_STAGE", stage="global_results_per_quality", count=len(results))
     results = ResultsPerQualityFilter(config)(results)
 
     logger.info(
@@ -320,6 +341,7 @@ def _get_results_sync(config: str, stream_type: str, stream_id: str, request: Re
         if not item.info_hash and not (item.magnet and "xt=urn:btih:" in item.magnet):
             target_url = getattr(item, 'detail_link', None) or item.link
             if target_url:
+                trace("FINAL_EXTERNAL", item)
                 stream_list.append({
                     "name": "External",
                     "description": f"{item.raw_title}\n 🔍 {item.indexer} (External)",
@@ -329,6 +351,8 @@ def _get_results_sync(config: str, stream_type: str, stream_id: str, request: Re
                         "bingeGroup": f"jackett-ext-{item.raw_title}"
                     }
                 })
+            else:
+                trace("EXTERNAL_UNAVAILABLE", item, reason="NO_TARGET_URL")
 
     logger.info(
         f"[PERF] External append: "
@@ -337,6 +361,7 @@ def _get_results_sync(config: str, stream_type: str, stream_id: str, request: Re
 
     elapsed_time = time.time() - start
     result_count = len(stream_list)
+    trace("FINAL_COUNT", streams=result_count, selected_items=len(results))
 
     stats_item = {
         "name": "Result",

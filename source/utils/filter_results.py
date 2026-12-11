@@ -22,6 +22,7 @@ from utils.filter.quality_exclusion_filter import QualityExclusionFilter
 from utils.filter.results_per_quality_filter import ResultsPerQualityFilter
 from utils.filter.title_exclusion_filter import TitleExclusionFilter
 from utils.logger import setup_logger
+from utils.diagnostics import current_diagnostics, trace
 
 logger = setup_logger(__name__)
 quality_order = {"4k": 0, "2160p": 0, "1080p": 1, "720p": 2, "480p": 3}
@@ -268,6 +269,7 @@ def _shadow_explicit_episode_mismatch(
     requested_season,
     requested_episode,
     total_episode=None,
+    audit_item=None,
 ):
     """
     Conservative v2.
@@ -347,6 +349,10 @@ def _shadow_explicit_episode_mismatch(
     ):
         return False
 
+    if audit_item is not None:
+        trace("REJECT_PREFILTER", audit_item, requested_season=requested_season,
+              requested_episode=requested_episode, total_episode=total_episode,
+              explicit_seasons=sorted(seasons), explicit_episodes=sorted(episodes))
     return True
 
 def _shadow_result_key(item):
@@ -403,6 +409,7 @@ def filter_out_non_matching(items, season, episode, media: Optional[Media] = Non
     requested_episode = int(episode.replace('E', ''))
     logger.debug('[filter_out_non_matching] 요청 시즌: %s, 요청 에피소드: %s', season, episode)
     filtered_items = []
+    diag = current_diagnostics()
     for item in items:
         try:
             raw_title = getattr(item, 'raw_title', '')
@@ -418,12 +425,29 @@ def filter_out_non_matching(items, season, episode, media: Optional[Media] = Non
                 item, requested_season, requested_episode, total_episode, extra_episodes
             ):
                 filtered_items.append(item)
+            elif diag is not None:
+                diag.emit("REJECT_EPISODE", item, requested_season=requested_season,
+                          requested_episode=requested_episode, total_episode=total_episode,
+                          parsed_seasons=item.parsed_data.seasons, parsed_episodes=item.parsed_data.episodes,
+                          extra_episodes=sorted(extra_episodes))
         except Exception as exc:
+            if diag is not None:
+                diag.emit("REJECT_EPISODE", item, reason="PARSE_ERROR", error=type(exc).__name__)
             logger.error('Error while filtering out non matching torrents', exc_info=exc)
     return filtered_items
 
 def filter_out_season_episode_for_movies(items):
-    return [item for item in items if not MOVIE_EPISODE_REGEX.search(item.raw_title)]
+    diag = current_diagnostics()
+    if diag is None:
+        return [item for item in items if not MOVIE_EPISODE_REGEX.search(item.raw_title)]
+    kept = []
+    for item in items:
+        match = MOVIE_EPISODE_REGEX.search(item.raw_title)
+        if match:
+            diag.emit("REJECT_MOVIE_EPISODE", item, matched=match.group(0))
+        else:
+            kept.append(item)
+    return kept
 
 def extract_english_title_from_mixed(title: str) -> str:
     title_no_chinese = re.sub(r'[\u4E00-\u9FFF]', '', title)
@@ -635,7 +659,12 @@ def _subset_for_first_fuzzy(item_variant, target, media_type, year_pattern, movi
         return item_variant['text']
     return ' '.join(item_variant['words'][:len(target['words'])])
 
-def _matches_standard_title(raw_title, media_type, target_variants, year_pattern):
+def _record_title_score(audit, score, candidate, target):
+    if audit is not None and (audit.get("max_score") is None or score > audit["max_score"]):
+        audit.update(max_score=score, normalized=candidate, target=target)
+
+
+def _matches_standard_title(raw_title, media_type, target_variants, year_pattern, audit=None):
     processed_variants = [_prepare_variant(value) for value in _comparison_variants(raw_title)]
     movie_subset = None
     fuzzy_cache = {}
@@ -652,16 +681,22 @@ def _matches_standard_title(raw_title, media_type, target_variants, year_pattern
             )
             if subset not in fuzzy_cache:
                 fuzzy_cache[subset] = _prepare_fuzzy_text(subset)
-            if _fuzzy_score(fuzzy_cache[subset], target) >= 76:
+            score = _fuzzy_score(fuzzy_cache[subset], target)
+            if audit is not None:
+                _record_title_score(audit, score, fuzzy_cache[subset]['text'], target['text'])
+            if score >= 76:
                 return True
 
     for item_variant in processed_variants:
         for target in target_variants:
-            if _fuzzy_score(item_variant, target) >= 76:
+            score = _fuzzy_score(item_variant, target)
+            if audit is not None:
+                _record_title_score(audit, score, item_variant['text'], target['text'])
+            if score >= 76:
                 return True
     return False
 
-def _matches_chinese_title(raw_title, target_variants):
+def _matches_chinese_title(raw_title, target_variants, audit=None):
     for value in _comparison_variants(raw_title, keep_chinese=True):
         item_variant = _prepare_variant(value)
         for target in target_variants:
@@ -670,7 +705,10 @@ def _matches_chinese_title(raw_title, target_variants):
                 target_no_space = target['no_spaces']
                 if target_no_space in item_no_space:
                     return True
-                if fuzz.ratio(item_no_space, target_no_space) >= 76:
+                score = fuzz.ratio(item_no_space, target_no_space)
+                if audit is not None:
+                    _record_title_score(audit, score, item_no_space, target_no_space)
+                if score >= 76:
                     return True
     return False
 
@@ -700,6 +738,8 @@ def remove_non_matching_title(items: List, titles: List[str]) -> List:
     filtered_items = []
 
     match_cache = {}
+    diag = current_diagnostics()
+    audit_cache = {} if diag is not None else None
     cache_hits = 0
     evaluated = 0
 
@@ -711,6 +751,7 @@ def remove_non_matching_title(items: List, titles: List[str]) -> List:
             not hasattr(item, 'parsed_data')
             or not hasattr(item.parsed_data, 'raw_title')
         ):
+            trace("REJECT_TITLE", item, reason="MISSING_PARSED_TITLE")
             continue
 
         raw_title = item.parsed_data.raw_title
@@ -728,12 +769,14 @@ def remove_non_matching_title(items: List, titles: List[str]) -> List:
 
         else:
             evaluated += 1
+            audit = {} if diag is not None else None
 
             standard_matched = _matches_standard_title(
                 raw_title,
                 media_type,
                 standard_targets,
-                year_pattern
+                year_pattern,
+                audit,
             )
 
             chinese_matched = False
@@ -743,7 +786,8 @@ def remove_non_matching_title(items: List, titles: List[str]) -> List:
                 and has_chinese_target
                 and _matches_chinese_title(
                     raw_title,
-                    chinese_targets
+                    chinese_targets,
+                    audit,
                 )
             ):
                 chinese_matched = True
@@ -754,6 +798,8 @@ def remove_non_matching_title(items: List, titles: List[str]) -> List:
                 matched,
                 chinese_matched
             )
+            if audit_cache is not None and not matched:
+                audit_cache[cache_key] = audit
 
         if matched:
 
@@ -764,6 +810,9 @@ def remove_non_matching_title(items: List, titles: List[str]) -> List:
                 )
 
             filtered_items.append(item)
+        elif diag is not None:
+            diag.emit("REJECT_TITLE", item, reason="TITLE_MISMATCH", targets=titles,
+                      threshold=76, **audit_cache[cache_key])
 
     logger.info(
         f"[PERF][TITLE-CACHE] "
@@ -792,20 +841,23 @@ def get_media_year(media):
 def extract_years_from_title(raw_title: str) -> List[int]:
     return [int(year) for year in YEAR_REGEX.findall(raw_title)]
 
-def is_year_mismatched(media_year: int, raw_title: str, media_titles: List[str]) -> bool:
+def is_year_mismatched(media_year: int, raw_title: str, media_titles: List[str], audit_item=None) -> bool:
     if any(YEAR_REGEX.search(title) for title in media_titles):
         return False
     ranges = YEAR_RANGE_REGEX.findall(raw_title)
     if ranges:
         if any(int(start) <= media_year <= int(end) for start, end in ranges):
             return False
+        if audit_item is not None:
+            trace("REJECT_YEAR", audit_item, requested_year=media_year, ranges=ranges)
         return True
     years = extract_years_from_title(raw_title)
     if not years:
         return False
-    if len(years) == 1:
-        return abs(media_year - years[0]) > 1
-    return media_year not in years
+    mismatch = abs(media_year - years[0]) > 1 if len(years) == 1 else media_year not in years
+    if mismatch and audit_item is not None:
+        trace("REJECT_YEAR", audit_item, requested_year=media_year, detected_years=years)
+    return mismatch
 
 def _rtn_parse_worker(raw_title):
     """
@@ -1180,6 +1232,7 @@ def _count_unresolved_dl(items):
     return count
 
 def filter_items(items, media, config, prefetch_callback=None, rtn_prewarm=None):
+    diag = current_diagnostics()
     filters = {
         'languages': LanguageFilter(config),
         'maxSize': MaxSizeFilter(config, media.type),
@@ -1235,6 +1288,7 @@ def filter_items(items, media, config, prefetch_callback=None, rtn_prewarm=None)
                 requested_season,
                 requested_episode,
                 total_episode,
+                audit_item=item if diag is not None else None,
             ):
                 shadow_rejected_titles.add(
                     raw_title
@@ -1291,6 +1345,7 @@ def filter_items(items, media, config, prefetch_callback=None, rtn_prewarm=None)
                     media_year,
                     item.raw_title,
                     [],
+                    audit_item=item if diag is not None else None,
                 )
             ]
 
@@ -1356,6 +1411,8 @@ def filter_items(items, media, config, prefetch_callback=None, rtn_prewarm=None)
     for filter_name, filter_instance in filters.items():
         try:
             perf_filter_stage_start = time.perf_counter()
+            if diag is not None:
+                diag.emit("FILTER_STAGE", stage=filter_name, count=len(items))
             if filter_name == 'resultsPerQuality' and filter_instance.can_filter():
                 items = sort_items(items, config)
             items = filter_instance(
@@ -1371,6 +1428,7 @@ def filter_items(items, media, config, prefetch_callback=None, rtn_prewarm=None)
                 f"{_count_unresolved_dl(items)} / items={len(items)}"
             )
         except Exception as exc:
+            trace("FILTER_ERROR", stage=filter_name, error=type(exc).__name__)
             logger.error(
                 'Error while filtering by %s',
                 filter_name,

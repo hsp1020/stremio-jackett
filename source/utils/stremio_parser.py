@@ -4,6 +4,7 @@ from typing import List
 from models.media import Media
 from torrent.torrent_item import TorrentItem
 from utils.logger import setup_logger
+from utils.diagnostics import current_diagnostics
 from utils.detection import detect_subtitle_hint
 from utils.string_encoding import encodeb64
 
@@ -114,17 +115,29 @@ def parse_to_stremio_streams(torrent_items: List[TorrentItem], config, media):
     stream_list = []
     configb64 = encodeb64(json.dumps(config).replace('=', '%3D'))
     debrid_enabled = config['debrid']
+    diag = current_diagnostics()
 
     # Formatting is CPU-only and short: preserve the selected item order
     # without starting one thread for every torrent.
-    for torrent_item in torrent_items[:int(config['maxResults'])]:
+    limit = int(config['maxResults'])
+    if diag is not None:
+        for rank, item in enumerate(torrent_items[limit:], start=len(torrent_items[:limit]) + 1):
+            diag.emit("REJECT_LIMIT", item, reason="MAX_RESULTS", rank=rank, limit=limit)
+    for torrent_item in torrent_items[:limit]:
+        before = len(stream_list)
         try:
             parse_to_debrid_stream(
                 torrent_item, configb64, config['addonHost'],
                 config['torrenting'], debrid_enabled, stream_list, media,
             )
-        except Exception:
+        except Exception as exc:
+            if diag is not None:
+                diag.emit("STREAM_ERROR", torrent_item, error=type(exc).__name__)
             logger.exception('Failed to format torrent: %s', torrent_item.raw_title)
+        if diag is not None:
+            diag.emit("FINAL", torrent_item, streams_added=len(stream_list) - before,
+                      debrid=debrid_enabled, torrenting=config['torrenting'],
+                      privacy=torrent_item.privacy, has_hash=bool(torrent_item.info_hash))
 
     if len(stream_list) == 0:
         return []

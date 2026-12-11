@@ -1,5 +1,6 @@
 from utils.filter.base_filter import BaseFilter
 from utils.logger import setup_logger
+from utils.diagnostics import trace
 
 logger = setup_logger(__name__)
 
@@ -18,6 +19,9 @@ class ResultsPerQualityFilter(BaseFilter):
                 if resolution_count[item.parsed_data.resolution] < int(self.config['resultsPerQuality']):
                     resolution_count[item.parsed_data.resolution] += 1
                     filtered_items.append(item)
+                else:
+                    trace("REJECT_LIMIT", item, reason="PER_RESOLUTION", resolution=item.parsed_data.resolution,
+                          limit=self.config["resultsPerQuality"], kept=resolution_count[item.parsed_data.resolution])
         return filtered_items
 
     def can_filter(self):

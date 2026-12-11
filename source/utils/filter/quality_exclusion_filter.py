@@ -1,5 +1,6 @@
 from utils.filter.base_filter import BaseFilter
 from utils.logger import setup_logger
+from utils.diagnostics import trace
 
 logger = setup_logger(__name__)
 
@@ -20,15 +21,20 @@ class QualityExclusionFilter(BaseFilter):
         for stream in data:
             if stream.parsed_data.quality:
                 if stream.parsed_data.quality.upper() in excluded_qualities:
+                    trace("REJECT_QUALITY", stream, quality=stream.parsed_data.quality, reason="EXPLICIT")
                     continue
                 if rips and stream.parsed_data.quality.upper() in self.RIPS:
+                    trace("REJECT_QUALITY", stream, quality=stream.parsed_data.quality, reason="RIPS")
                     continue
                 if cams and stream.parsed_data.quality.upper() in self.CAMS:
+                    trace("REJECT_QUALITY", stream, quality=stream.parsed_data.quality, reason="CAM")
                     continue
                 filtered_items.append(stream)
             else:
                 if "UNKNOWN" not in excluded_qualities:
                     filtered_items.append(stream)
+                else:
+                    trace("REJECT_QUALITY", stream, reason="UNKNOWN")
         return filtered_items
 
     def can_filter(self):
