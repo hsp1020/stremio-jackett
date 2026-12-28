@@ -58,7 +58,7 @@ class _LazyParsedData:
 class JackettService:
 
     SEARCH_TIMEOUT = 20.0
-    HTTP_TIMEOUT = 15
+    HTTP_TIMEOUT = 20
     INDEXER_CACHE_TTL = 60
     _indexer_cache = {}
     _indexer_cache_lock = threading.Lock()
