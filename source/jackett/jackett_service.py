@@ -57,7 +57,7 @@ class _LazyParsedData:
 
 class JackettService:
 
-    SEARCH_TIMEOUT = 15.0
+    SEARCH_TIMEOUT = 20.0
     HTTP_TIMEOUT = 15
     INDEXER_CACHE_TTL = 60
     _indexer_cache = {}
