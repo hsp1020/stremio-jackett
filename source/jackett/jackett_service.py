@@ -849,27 +849,6 @@ class JackettService:
                 )
                 all_search_tasks.append((params_episode, f"Episode-{lang}"))
 
-            if (
-                (int(season) >= 2 or mapping)
-                and hasattr(series, 'total_episodes')
-                and series.total_episodes
-                and (not mapping or mapping.get('absolute') is not None)
-            ):
-                if lang == self.LANGUAGE_KOREAN and not is_anime:
-                    total_suffix = f"e{int(series.total_episodes):02d}"
-                else:
-                    total_suffix = f"E{int(series.total_episodes):02d}"
-                total_base = base_params.copy()
-                if mapping:
-                    # Absolute episode is a text query, not an IMDb coordinate.
-                    total_base.pop(self.IMDB_ID_PARAM, None)
-                params_total = create_params(
-                    total_base,
-                    titles[index],
-                    total_suffix,
-                )
-                all_search_tasks.append((params_total, f"TotalEpisodes-{lang}"))
-
             if int(season) >= 2 or lang != self.LANGUAGE_KOREAN or is_anime:
                 season_suffix = f"{int(season)}" if lang == self.LANGUAGE_KOREAN and not is_anime else f"S{season}"
                 params_season = create_season_params(

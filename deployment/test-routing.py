@@ -338,10 +338,10 @@ aot = dict(primary=(3,13), local=1, absolute=50, part=2,
            local_title="Attack on Titan Season 3 Part 2", tvdb=(3,13), tmdb=(3,13))
 assert query_set(["Attack on Titan", "Attack on Titan Season 3 Part 2",
                   "진격의 거인", "进击的巨人"], ["en","en","ko","zh"], aot) == expected_queries([
-    ("Attack on Titan", ["S03E13","E50","S03",""]),
+    ("Attack on Titan", ["S03E13","S03",""]),
     ("Attack on Titan Season 3 Part 2", ["E01",""]),
-    ("진격의 거인", ["S03E13","E50","S03",""]),
-    ("进击的巨人", ["S03 第13","E50","S03",""]),
+    ("진격의 거인", ["S03E13","S03",""]),
+    ("进击的巨人", ["S03 第13","S03",""]),
 ])
 
 tybw = dict(primary=(4,1), local=1, absolute=41, local_scoped=True,
@@ -352,7 +352,7 @@ tybw = dict(primary=(4,1), local=1, absolute=41, local_scoped=True,
 tybw_actual = query_set(["Bleach Thousand Year Blood War", "BLEACH Sennen Kessen hen Kashin tan",
                   "Bleach","블리치","死神"], ["en","en","en","ko","zh"], tybw)
 tybw_expected = expected_queries([
-    ("Bleach Thousand Year Blood War", ["S04E01","E41","S04",""]),
+    ("Bleach Thousand Year Blood War", ["S04E01","S04",""]),
     ("BLEACH Sennen Kessen hen Kashin tan", ["S04E01","S01E01","E01",""]),
     ("Bleach", ["S17E41","S17"]),
     ("블리치", ["S17E41","S17"]),
@@ -371,9 +371,9 @@ for english, korean, chinese, s, e, absolute, first_end in (
                      imdb=("tt1234567",s,e), imdb_title=english, local_title=english,
                      local_continuous=True, local_first_end=first_end, tvdb=(s,e))
     assert query_set([english,korean,chinese], ["en","ko","zh"], crosswalk) == expected_queries([
-        (english, [f"S{s:02d}E{e:02d}", f"S01E{absolute}", f"E{absolute}", f"S{s:02d}", ""]),
-        (korean, [f"S{s:02d}E{e:02d}", f"S01E{absolute}", f"E{absolute}", f"S{s:02d}", ""]),
-        (chinese, [f"S{s:02d} 第{e:02d}", f"S01E{absolute}", f"E{absolute}", f"S{s:02d}", ""]),
+        (english, [f"S{s:02d}E{e:02d}", f"S01E{absolute}", f"S{s:02d}", ""]),
+        (korean, [f"S{s:02d}E{e:02d}", f"S01E{absolute}", f"S{s:02d}", ""]),
+        (chinese, [f"S{s:02d} 第{e:02d}", f"S01E{absolute}", f"S{s:02d}", ""]),
     ])
     for suffix, expected in (
         (f"S{s:02d}E{e:02d}", True), (f"S01E{absolute}", True),
@@ -434,26 +434,26 @@ for title, s, e, n, first_end in (
               local_first_end=first_end, tvdb=(s,e))
     assert structured_queries([title], ["en"], cw, ["q","season","ep"]) == {
         (title,s,e,None), (title,1,n,None), (title,s,None,None),
-        (f"{title} E{n}",None,None,None), (title,None,None,None),
+        (title,None,None,None),
     }
     assert structured_queries([title], ["en"], cw, ["q","imdbid","season","ep"],
                               "regular") == {
         (title,s,e,"tt1234567"), (title,1,n,None),
-        (title,s,None,"tt1234567"), (f"{title} E{n}",None,None,None),
+        (title,s,None,"tt1234567"),
         (title,None,None,"tt1234567"),
     }
     # Partial caps retain textual episode searches and structure only packs.
     assert structured_queries([title], ["en"], cw, ["q","season"]) == {
         (f"{title} S{s:02d}E{e:02d}",None,None,None),
         (f"{title} S01E{n}",None,None,None),
-        (title,s,None,None), (f"{title} E{n}",None,None,None),
+        (title,s,None,None),
         (title,None,None,None),
     }
 
 assert structured_queries(["Attack on Titan", "Attack on Titan Season 3 Part 2"],
                           ["en","en"], aot, ["q","season","ep"]) == {
     ("Attack on Titan",3,13,None), ("Attack on Titan",3,None,None),
-    ("Attack on Titan E50",None,None,None), ("Attack on Titan",None,None,None),
+    ("Attack on Titan",None,None,None),
     ("Attack on Titan Season 3 Part 2 E01",None,None,None),
     ("Attack on Titan Season 3 Part 2",None,None,None),
 }
@@ -462,7 +462,6 @@ assert structured_queries(["Bleach Thousand Year Blood War",
                           ["en","en","en"], tybw, ["q","imdbid","season","ep"]) == {
     ("Bleach Thousand Year Blood War",4,1,"tt1234567"),
     ("Bleach Thousand Year Blood War",4,None,"tt1234567"),
-    ("Bleach Thousand Year Blood War E41",None,None,None),
     ("Bleach Thousand Year Blood War",None,None,"tt1234567"),
     ("BLEACH Sennen Kessen hen Kashin tan",1,1,None),
     ("BLEACH Sennen Kessen hen Kashin tan",4,1,None),
@@ -475,7 +474,7 @@ tvdb_case = dict(aot, tvdb=(5,13))
 assert structured_queries(["Attack on Titan"], ["en"], tvdb_case,
                           ["q","imdbid","season","ep"], "regular") == {
     ("Attack on Titan",3,13,"tt1234567"), ("Attack on Titan",3,None,"tt1234567"),
-    ("Attack on Titan",None,None,"tt1234567"), ("Attack on Titan E50",None,None,None),
+    ("Attack on Titan",None,None,"tt1234567"),
     ("Attack on Titan",5,13,None), ("Attack on Titan",5,None,None),
 }
 anime_indexer.id = "btdigg-test"
