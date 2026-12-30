@@ -300,7 +300,7 @@ assert service._get_indexer_policy(indexer)["search_all_languages"] is False
 indexer.id = "btdigg3"
 assert service._get_indexer_policy(indexer)["search_all_languages"] is True
 indexer.id = "bt4g"
-assert service._get_indexer_policy(indexer)["search_all_languages"] is False
+assert service._get_indexer_policy(indexer)["search_all_languages"] is True
 assert not hasattr(service, "BT4G_MIN_INTERVAL")
 
 

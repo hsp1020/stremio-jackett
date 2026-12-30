@@ -126,7 +126,7 @@ class JackettService:
     def _get_indexer_policy(self, indexer):
         return {
             'base_language': str(indexer.language).lower().split('-')[0].strip(),
-            'search_all_languages': str(indexer.id).lower().strip().startswith('btdigg'),
+            'search_all_languages': str(indexer.id).lower().strip().startswith(('btdigg', 'bt4g')),
         }
 
     def _get_unique_key(self, result: JackettResult):
