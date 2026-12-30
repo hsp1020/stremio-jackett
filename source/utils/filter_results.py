@@ -817,7 +817,8 @@ def _matches_chinese_title(raw_title, target_variants, audit=None):
                     return True
     return False
 
-def remove_non_matching_title(items: List, titles: List[str], identity=None, overrides=None) -> List:
+def remove_non_matching_title(items: List, titles: List[str], identity=None, overrides=None,
+                              requested_season: Optional[int] = None) -> List:
     identity = identity if identity is not None else ReleaseIdentity(titles)
     standard_targets = [
         _prepare_variant(variant)
@@ -880,6 +881,13 @@ def remove_non_matching_title(items: List, titles: List[str], identity=None, ove
 
             core, bracket = identity.core(item.raw_title, item.parsed_data)
             exact = (overrides is not None and item.raw_title in overrides) or identity.matches_exact(core, bracket)
+            if not exact and requested_season is not None and '季' in core:
+                # Retry exact title matching without changing shared season or episode evidence.
+                candidate = CHINESE_SEASON_REGEX.sub(
+                    lambda m: '' if chinese_to_arabic(m[1]) == requested_season else m[0], core
+                )
+                if candidate and candidate != core:
+                    exact = identity.matches_exact(candidate, bracket)
             conflict = not exact and identity.contradicts_title(core)
             if conflict and audit is not None:
                 audit.update(normalized=core, reason_detail='CONFLICTING_TITLE_SUFFIX')
@@ -1529,6 +1537,7 @@ def filter_items(items, media, config, prefetch_callback=None, rtn_prewarm=None)
         media.titles,
         identity=identity,
         overrides=overrides | title_overrides,
+        requested_season=requested_season if media.type == 'series' else None,
     )
     logger.info(
         f"[PERF][FILTER] title_match: "
