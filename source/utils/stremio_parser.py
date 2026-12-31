@@ -86,7 +86,7 @@ def parse_to_debrid_stream(torrent_item: TorrentItem, configb64, host, torrentin
             "description": title,
             "url": f"{host}/playback/{configb64}/{queryb64}",
             "behaviorHints":{
-                "bingeGroup": f"stremio-jackett-{torrent_item.info_hash}",
+                "bingeGroup": f"stremio-prowlarr-{torrent_item.info_hash}",
                 "filename": torrent_item.file_name if torrent_item.file_name is not None else torrent_item.raw_title
             }
         })
@@ -102,7 +102,7 @@ def parse_to_debrid_stream(torrent_item: TorrentItem, configb64, host, torrentin
             "description": title,
             "infoHash": torrent_item.info_hash,
             "behaviorHints":{
-                "bingeGroup": f"stremio-jackett-{torrent_item.info_hash}",
+                "bingeGroup": f"stremio-prowlarr-{torrent_item.info_hash}",
                 "filename": torrent_item.file_name if torrent_item.file_name is not None else torrent_item.raw_title
             }
         }

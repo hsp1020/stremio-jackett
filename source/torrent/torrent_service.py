@@ -69,9 +69,9 @@ class TorrentService:
         }
         self._prefetch_consumed_urls = set()
 
-    def _prefetch_jackett_dl_magnet(self, link):
+    def _prefetch_prowlarr_dl_magnet(self, link):
         """
-        Jackett /dl/ URL의 첫 응답을 미리 받는다.
+        Prowlarr download URL의 첫 응답을 미리 받는다.
 
         Returns:
             (magnet_url, status_code)
@@ -134,7 +134,7 @@ class TorrentService:
 
     def start_web_prefetch(self, results: List[ProwlarrResult]):
         """
-        필터링/RTN이 실행되는 동안 Jackett /dl/ → magnet 요청을 병렬로 선행한다.
+        필터링/RTN이 실행되는 동안 Prowlarr download → magnet 요청을 병렬로 선행한다.
         결과가 필요 없어지는 경우에도 검색 결과 자체는 변경하지 않는다.
         """
         candidates = []
@@ -178,7 +178,7 @@ class TorrentService:
             for link in candidates:
                 self._prefetch_futures[link] = (
                     self._prefetch_executor.submit(
-                        self._prefetch_jackett_dl_magnet,
+                        self._prefetch_prowlarr_dl_magnet,
                         link
                     )
                 )
@@ -189,7 +189,7 @@ class TorrentService:
         )
 
     def convert_and_process(self, results: List[ProwlarrResult]):
-        """Jackett 결과를 TorrentItem으로 변환하고 상세 정보 처리"""
+        """Prowlarr 결과를 TorrentItem으로 변환하고 상세 정보 처리"""
         self.logger.debug(f"[TorrentService] 변환 시작. 대상 아이템 수: {len(results)}")
         torrent_items_result = []
 
@@ -303,7 +303,7 @@ class TorrentService:
             self._prefetch_executor = None
 
         # Prefetch is strictly request-scoped; no cached HTTP results
-        # survive to the next Jackett search.
+        # survive to the next Prowlarr search.
         with self._prefetch_lock:
             self._prefetch_futures.clear()
             self._prefetch_consumed_urls.clear()

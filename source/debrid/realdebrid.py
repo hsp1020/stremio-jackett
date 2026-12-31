@@ -284,9 +284,9 @@ class RealDebrid(BaseDebrid):
 
             torrent_id = magnet_response['id']
         else:
-            logger.info(f"Downloading torrent file from Jackett")
+            logger.info(f"Downloading torrent file from Prowlarr")
             torrent_file = self.donwload_torrent_file(torrent_download)
-            logger.info(f"Torrent file downloaded from Jackett")
+            logger.info(f"Torrent file downloaded from Prowlarr")
 
             logger.info(f"Adding torrent file to RealDebrid")
             upload_response = self.add_torrent(torrent_file)

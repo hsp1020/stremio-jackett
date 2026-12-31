@@ -14,7 +14,7 @@ class ProwlarrResult:
         self.indexer = None  # Indexer
         self.seeders = None  # Seeders count
         self.magnet = None  # Magnet url
-        self.info_hash = None  # infoHash by Jackett
+        self.info_hash = None  # infoHash by Prowlarr
         self.privacy = None  # public or private
 
         # Extra processed details for further filtering

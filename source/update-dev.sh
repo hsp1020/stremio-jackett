@@ -1,6 +1,6 @@
 #!/bin/bash
 
-name="stremio-jackett-dev"
+name="stremio-prowlarr-dev"
 
 docker build -t $name .
 docker rm -f $name

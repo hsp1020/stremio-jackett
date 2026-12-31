@@ -17,20 +17,20 @@ class AllDebrid(BaseDebrid):
         self.base_url = "https://api.alldebrid.com/v4.1/"
 
     def add_magnet(self, magnet, ip):
-        url = f"{self.base_url}magnet/upload?agent=jackett&apikey={self.config['debridKey']}&magnet={magnet}&ip={ip}"
+        url = f"{self.base_url}magnet/upload?agent=stremio-prowlarr&apikey={self.config['debridKey']}&magnet={magnet}&ip={ip}"
         return self.get_json_response(url)
 
     def add_torrent(self, torrent_file, ip):
-        url = f"{self.base_url}magnet/upload/file?agent=jackett&apikey={self.config['debridKey']}&ip={ip}"
+        url = f"{self.base_url}magnet/upload/file?agent=stremio-prowlarr&apikey={self.config['debridKey']}&ip={ip}"
         files = {"files[0]": (str(uuid.uuid4()) + ".torrent", torrent_file, 'application/x-bittorrent')}
         return self.get_json_response(url, method='post', files=files)
 
     def check_magnet_status(self, id, ip):
-        url = f"{self.base_url}magnet/status?agent=jackett&apikey={self.config['debridKey']}&id={id}&ip={ip}"
+        url = f"{self.base_url}magnet/status?agent=stremio-prowlarr&apikey={self.config['debridKey']}&id={id}&ip={ip}"
         return self.get_json_response(url)
 
     def unrestrict_link(self, link, ip):
-        url = f"{self.base_url}link/unlock?agent=jackett&apikey={self.config['debridKey']}&link={link}&ip={ip}"
+        url = f"{self.base_url}link/unlock?agent=stremio-prowlarr&apikey={self.config['debridKey']}&link={link}&ip={ip}"
         return self.get_json_response(url)
 
     def get_stream_link(self, query_string, ip):
@@ -99,7 +99,7 @@ class AllDebrid(BaseDebrid):
         return unlocked_link_data["data"]["link"]
 
     def get_availability_bulk(self, hashes_or_magnets, ip=None):
-        torrents = f"{self.base_url}magnet/status?agent=jackett&apikey={self.config['debridKey']}&ip={ip}"
+        torrents = f"{self.base_url}magnet/status?agent=stremio-prowlarr&apikey={self.config['debridKey']}&ip={ip}"
         ids = []
         for element in self.get_json_response(torrents)["data"]["magnets"]:
             if element["hash"] in hashes_or_magnets:
@@ -109,7 +109,7 @@ class AllDebrid(BaseDebrid):
         #     logger.info("No hashes to be sent to All-Debrid.")
         #     return dict()
         #
-        # url = f"{self.base_url}magnet/instant?agent=jackett&apikey={self.config['debridKey']}&magnets[]={'&magnets[]='.join(hashes_or_magnets)}&ip={ip}"
+        # url = f"{self.base_url}magnet/instant?agent=stremio-prowlarr&apikey={self.config['debridKey']}&magnets[]={'&magnets[]='.join(hashes_or_magnets)}&ip={ip}"
         # print(url)
         # return self.get_json_response(url)
 
@@ -126,9 +126,9 @@ class AllDebrid(BaseDebrid):
 
             torrent_id = magnet_response["data"]["magnets"][0]["id"]
         else:
-            logger.info(f"Downloading torrent file from Jackett")
+            logger.info(f"Downloading torrent file from Prowlarr")
             torrent_file = self.donwload_torrent_file(torrent_download)
-            logger.info(f"Torrent file downloaded from Jackett")
+            logger.info(f"Torrent file downloaded from Prowlarr")
 
             logger.info(f"Adding torrent file to AllDebrid")
             upload_response = self.add_torrent(torrent_file, ip)

@@ -23,7 +23,7 @@ class TorrentItem:
 
         self.file_name = None  # it may be updated during __process_torrent()
         self.files = None  # The files inside of the torrent. If it's None, it means that there is only one file inside of the torrent
-        self.torrent_download = None  # The torrent jackett download url if its None, it means that there is only a magnet link provided by Jackett. It also means, that we cant do series file filtering before debrid.
+        self.torrent_download = None  # The torrent Prowlarr download url if its None, it means that there is only a magnet link provided by Prowlarr. It also means, that we cant do series file filtering before debrid.
         self.trackers = []  # Trackers of the torrent
         self.file_index = None  # Debrid file identifier (provider-specific).
         self.direct_file_index = None  # Zero-based index from the .torrent file list, for Stremio only.

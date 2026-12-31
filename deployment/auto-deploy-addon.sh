@@ -1,18 +1,18 @@
 #!/usr/bin/env bash
 set -Eeuo pipefail
 
-REPO_URL="https://github.com/hsp1020/stremio-jackett.git"
-REPO_SLUG="hsp1020/stremio-jackett"
-REPO_DIR="/home/ubuntu/stremio-jackett-deploy"
+REPO_URL="https://github.com/hsp1020/stremio-prowlarr.git"
+REPO_SLUG="hsp1020/stremio-prowlarr"
+REPO_DIR="/home/ubuntu/stremio-prowlarr-deploy"
 COMPOSE_DIR="/home/ubuntu/addon"
 COMPOSE_FILE="${COMPOSE_DIR}/docker-compose.yml"
 OVERRIDE_FILE="${COMPOSE_DIR}/docker-compose.auto.yml"
-STATE_DIR="/home/ubuntu/.stremio-jackett-deploy"
+STATE_DIR="/home/ubuntu/.stremio-prowlarr-deploy"
 LAST_FILE="${STATE_DIR}/deployed-sha"
 LOCK_FILE="${STATE_DIR}/lock"
 SERVICE="addon"
 PROJECT="addon"
-IMAGE_PREFIX="stremio-jackett-personal"
+IMAGE_PREFIX="stremio-prowlarr-personal"
 MODE="${1:-}"
 mkdir -p "$STATE_DIR"
 exec 9>"$LOCK_FILE"
@@ -81,7 +81,7 @@ ci_success() {
 import json,sys,urllib.request,urllib.parse
 sha,slug=sys.argv[1:]
 url=f'https://api.github.com/repos/{slug}/actions/workflows/build-and-push.yml/runs?'+urllib.parse.urlencode({'head_sha':sha,'per_page':'30'})
-request=urllib.request.Request(url,headers={'User-Agent':'jackett-vps-deployer','Accept':'application/vnd.github+json'})
+request=urllib.request.Request(url,headers={'User-Agent':'prowlarr-vps-deployer','Accept':'application/vnd.github+json'})
 with urllib.request.urlopen(request,timeout=20) as response:
     data=json.load(response)
 runs=[r for r in data.get('workflow_runs',[]) if r.get('head_sha')==sha and r.get('event') in ('push','workflow_dispatch') and r.get('head_branch')=='main']
@@ -128,27 +128,17 @@ prepare_prowlarr() {
   fi
   [[ "$(git -C "$repo" remote get-url origin)" == "https://github.com/hsp1020/prowlarr-custom.git" ]] || return 1
   # Initial bootstrap validates indexers; later deployments only check the API.
-  # This never stops or modifies Jackett.
+  # This never stops or modifies the existing addon.
   bash "$repo/deployment/install.sh"
 }
 write_prowlarr_env() {
   # The keys stay on the VPS and never appear in Github logs.
   python3 - "$1" <<'PYENV'
-import json, sys, subprocess, xml.etree.ElementTree as ET
+import sys, xml.etree.ElementTree as ET
 from pathlib import Path
-new = ET.parse("/home/ubuntu/prowlarr/config/config.xml").findtext("ApiKey")
-assert isinstance(new,str) and new
-# Preserve an already-authorized migration credential even after Jackett is removed.
-previous = subprocess.run(["docker","exec","addon","printenv","LEGACY_JACKETT_API_KEY"], capture_output=True, text=True)
-old_key = previous.stdout.strip() if previous.returncode == 0 else ""
-if not old_key:
-    path = Path("/home/ubuntu/jackett/config/Jackett/ServerConfig.json")
-    if path.is_file():
-        old = json.loads(path.read_text())
-        old_key = next((v for k,v in old.items() if k.lower()=="apikey" and isinstance(v,str)), "")
-for key in (new,old_key):
-    assert "\n" not in key and "\r" not in key
-Path(sys.argv[1]).write_text("MANAGED_PROWLARR_HOST=http://prowlarr:9696\nMANAGED_PROWLARR_API_KEY="+new+"\nLEGACY_JACKETT_API_KEY="+old_key+"\n")
+key = ET.parse("/home/ubuntu/prowlarr/config/config.xml").findtext("ApiKey")
+assert isinstance(key, str) and key and "\n" not in key and "\r" not in key
+Path(sys.argv[1]).write_text("ADDON_ID=community.hsp1020.prowlarr\nMANAGED_PROWLARR_HOST=http://prowlarr:9696\nMANAGED_PROWLARR_API_KEY="+key+"\n")
 PYENV
 }
 write_override() {
@@ -183,7 +173,7 @@ print(f"Addon to Prowlarr API: OK ({len(rows)} configured search indexers)")
 deploy() {
   local sha="$1" image candidate backupdir previous_image had_override=false
   image="${IMAGE_PREFIX}:${sha}"
-  candidate="stremio-jackett-canary-$$"
+  candidate="stremio-prowlarr-canary-$$"
   log "Using verified ARM64 CI image ${image} (no Docker rebuild)"
   git -c safe.directory="$REPO_DIR" -C "$REPO_DIR" checkout --force --detach "$sha" >/dev/null
   if ! docker image inspect "$image" >/dev/null 2>&1; then
@@ -194,7 +184,7 @@ deploy() {
     log "ERROR: Prebuilt image $image is not ARM64"
     return 1
   fi
-  log "Preparing verified Prowlarr while production Jackett addon stays live"
+  log "Preparing verified Prowlarr while production addon stays live"
   prepare_prowlarr || { log "Prowlarr preflight failed; production unchanged"; return 1; }
   PROWLARR_ENV_FILE="$(mktemp "$STATE_DIR/prowlarr-env.XXXXXXXX")"
   chmod 600 "$PROWLARR_ENV_FILE"

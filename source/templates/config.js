@@ -44,18 +44,12 @@ function updateProviderFields(isChangeEvent = false) {
     // }
 }
 
-let legacyProwlarrCredential = null;
-
 function loadData() {
     const currentUrl = window.location.href;
     let data = currentUrl.match(/\/([^\/]+)\/configure$/);
     if (data && data[1].startsWith("ey")) {
         data = atob(data[1]);
         data = JSON.parse(data);
-        legacyProwlarrCredential = data.legacyJackettApiKey || (!("prowlarr" in data) ? data.jackettApiKey : null);
-        if (legacyProwlarrCredential && document.getElementById("prowlarr-legacy-hint")) {
-            document.getElementById("prowlarr-legacy-hint").style.display = "block";
-        }
         if (document.getElementById('prowlarr-fields')) {
             document.getElementById('prowlarr-host').value = data.prowlarrHost || '';
             document.getElementById('prowlarr-api').value = data.prowlarrApiKey || '';
@@ -68,7 +62,7 @@ function loadData() {
         document.getElementById('resultsPerQuality').value = data.resultsPerQuality;
         document.getElementById('maxResults').value = data.maxResults;
         if (document.getElementById('prowlarr')) {
-            document.getElementById('prowlarr').checked = data.prowlarr ?? data.jackett ?? true;
+            document.getElementById('prowlarr').checked = data.prowlarr ?? true;
         }
         if (document.getElementById('cache')) {
             document.getElementById('cache').checked = data.cache;
@@ -128,10 +122,6 @@ function getLink(method) {
     let resultsPerQuality = document.getElementById('resultsPerQuality').value;
     let maxResults = document.getElementById('maxResults').value;
     const prowlarrControl = document.getElementById('prowlarr');
-    if (!prowlarrControl && document.getElementById('jackett')) {
-        alert('Configuration page is outdated. Reload the page.');
-        return false;
-    }
     const prowlarr = prowlarrControl?.checked === true;
     const cache = document.getElementById('cache')?.checked === true;
     const torrenting = document.getElementById('torrenting').checked;
@@ -194,11 +184,7 @@ function getLink(method) {
         debrid,
         metadataProvider
     };
-    const preserveLegacy = prowlarr && legacyProwlarrCredential && !prowlarrHost && !prowlarrApi;
-    if (preserveLegacy) {
-        data.legacyJackettApiKey = legacyProwlarrCredential;
-    }
-    if ((prowlarr && !preserveLegacy && (!prowlarrHost || !prowlarrApi)) || (debrid && debridApi === '') || (metadataProvider === 'tmdb' && tmdbApi === '') || (!selectedLanguages.length && (!getAllLanguages || !prowlarr)) || (prowlarrControl && !prowlarr && !cache)) {
+    if ((prowlarr && (!prowlarrHost || !prowlarrApi)) || (debrid && debridApi === '') || (metadataProvider === 'tmdb' && tmdbApi === '') || (!selectedLanguages.length && (!getAllLanguages || !prowlarr)) || (prowlarrControl && !prowlarr && !cache)) {
         alert('Please fill all required fields');
         return false;
     }

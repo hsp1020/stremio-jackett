@@ -51,7 +51,7 @@ VERSION = "4.3.0"
 isDev = os.getenv("NODE_ENV") == "development"
 COMMUNITY_VERSION = True if os.getenv("IS_COMMUNITY_VERSION") == "true" else False
 SPONSOR_MESSAGE = os.getenv("SPONSOR_MESSAGE")
-ADDON_ID = os.getenv("ADDON_ID") if os.getenv("ADDON_ID") is not None else "community.aymene69.jackett"
+ADDON_ID = os.getenv("ADDON_ID") if os.getenv("ADDON_ID") is not None else "community.hsp1020.prowlarr"
 
 class LogFilterMiddleware:
     def __init__(self, app):
@@ -150,8 +150,8 @@ def _get_results_impl(config: str, stream_type: str, stream_id: str, request: Re
     stream_id = stream_id.replace(".json", "")
 
     config = parse_config(config)
-    if config.get("prowlarr_migration_failed"):
-        return {"streams": [{"url": "#", "title": "Configure Prowlarr to update this installation"}]}
+    if config.get("prowlarr_config_invalid"):
+        return {"streams": [{"url": "#", "title": "Configure Prowlarr before using this addon"}]}
     logger.info(stream_type + " request")
 
     if config['metadataProvider'] == "tmdb" and config['tmdbApi']:
@@ -268,7 +268,7 @@ def _get_results_impl(config: str, stream_type: str, stream_id: str, request: Re
         search_results.extend(filtered_prowlarr_search_results)
     elif diag is not None:
         diag.emit("SEARCH_SKIPPED", community=COMMUNITY_VERSION,
-                  jackett_enabled=bool(config['prowlarr']), cache_matches=len(search_results),
+                  prowlarr_enabled=bool(config['prowlarr']), cache_matches=len(search_results),
                   max_results=config['maxResults'])
 
     logger.debug("Converting result to TorrentItems (results: " + str(len(search_results)) + ")")
@@ -352,7 +352,7 @@ def _get_results_impl(config: str, stream_type: str, stream_id: str, request: Re
                     "externalUrl": target_url,
                     "behaviorHints": {
                         "notVideo": True,
-                        "bingeGroup": f"jackett-ext-{item.raw_title}"
+                        "bingeGroup": f"prowlarr-ext-{item.raw_title}"
                     }
                 })
             else:
@@ -370,7 +370,7 @@ def _get_results_impl(config: str, stream_type: str, stream_id: str, request: Re
     stats_item = {
         "name": "Result",
         "title": f"[ Found {result_count} items ] in {elapsed_time:.2f}s",
-        "url": "https://github.com/aymene69/stremio-jackett"
+        "url": "https://github.com/hsp1020/stremio-prowlarr"
     }
     stream_list.append(stats_item)
 

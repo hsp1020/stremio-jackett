@@ -523,7 +523,7 @@ class TMDB(MetadataProvider):
                 media.regular_season_count = regular_count
                 media.season_dates = season_dates
 
-            # Comparison-only: do not expand Jackett search titles/languages.
+            # Comparison-only: do not expand Prowlarr search titles/languages.
             seen = {title.casefold().strip() for title in final_titles}
             alternatives = []
             for _, title in aliases:

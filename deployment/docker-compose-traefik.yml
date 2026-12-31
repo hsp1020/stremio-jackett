@@ -1,8 +1,9 @@
-version: '3'
-
 services:
   addon:
-    image: belmeg/stremio-addon-jackett:latest
+    image: stremio-prowlarr:local
+    build:
+      context: ../source
+      dockerfile: Dockerfile
     container_name: addon
     networks:
       - traefik_default
@@ -10,7 +11,7 @@ services:
       - "traefik.enable=true"
       - "traefik.docker.network=traefik_default"
       - "traefik.http.routers.addon.entrypoints=web,websecure"
-      - "traefik.http.routers.addon.rule=Host(`YOURADDON.COM`)"
+      - "traefik.http.routers.addon.rule=Host(`${ADDON_DOMAIN:?Set ADDON_DOMAIN}`)"
       - "traefik.http.services.addon.loadbalancer.server.port=3000"
       - "traefik.http.routers.addon.tls=true"
       - "traefik.http.routers.addon.tls.certresolver=production"

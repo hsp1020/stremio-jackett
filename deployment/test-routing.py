@@ -1138,7 +1138,7 @@ assert http200_item.direct_file_index == 0
 assert http200_session.urls == [same_dl]
 assert http200_service._perf["prefetch_followup_get_200"] == 1
 
-# Jackett metrics count requests without caching search responses or
+# Prowlarr metrics count requests without caching search responses or
 # truncating valid result sets.
 count_service = ProwlarrService({"prowlarrApiKey": "measure", "prowlarrHost": "http://localhost"})
 with patch("prowlarr.prowlarr_service.requests.Session.get",
@@ -1152,7 +1152,7 @@ with patch("prowlarr.prowlarr_service.requests.Session.get",
     except ConnectionError:
         pass
     else:
-        raise AssertionError("Jackett HTTP failure was suppressed")
+        raise AssertionError("Prowlarr HTTP failure was suppressed")
 assert count_service._metrics["search_http_requests"] == 3
 assert count_service._metrics["search_http_non_2xx"] == 1
 assert count_service._metrics["search_http_errors"] == 1

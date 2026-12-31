@@ -1,4 +1,4 @@
-name: Verify Jackett pull request
+name: Verify Prowlarr pull request
 
 on:
   pull_request:
@@ -24,11 +24,11 @@ jobs:
           print('Python syntax verified')
           PY
       - name: Build Docker image
-        run: docker build -t stremio-jackett-regression -f source/Dockerfile source
+        run: docker build -t stremio-prowlarr-regression -f source/Dockerfile source
       - name: Run complete mock routing and phase 1/2 tests
         run: |
           docker run --rm \
             -e PYTHONPATH=/app \
             -v "$PWD/deployment/test-routing.py:/tmp/test-routing.py:ro" \
             --entrypoint python \
-            stremio-jackett-regression /tmp/test-routing.py
+            stremio-prowlarr-regression /tmp/test-routing.py

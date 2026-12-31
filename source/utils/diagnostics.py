@@ -7,8 +7,8 @@ from contextvars import ContextVar
 
 from utils.logger import setup_logger
 
-_FLAG = "/tmp/jackett-diagnostics"
-_current = ContextVar("jackett_diagnostics", default=None)
+_FLAG = "/tmp/prowlarr-diagnostics"
+_current = ContextVar("prowlarr_diagnostics", default=None)
 logger = setup_logger(__name__)
 
 
@@ -22,7 +22,7 @@ class Diagnostics:
                 fields.update(item_id=id(item), title=getattr(item, "raw_title", None),
                               indexer=getattr(item, "indexer", None),
                               info_hash=getattr(item, "info_hash", None))
-            logger.info("[JK_%s] rid=%s %s", event, self.request_id,
+            logger.info("[PR_%s] rid=%s %s", event, self.request_id,
                         json.dumps(fields, ensure_ascii=False, default=str))
         except Exception:
             # Diagnostic formatting must never affect a search result.

@@ -1,4 +1,4 @@
-name: Verify and Deploy Stremio Jackett
+name: Verify and Deploy Stremio Prowlarr
 
 on:
   push:
@@ -12,7 +12,7 @@ permissions:
 # when it observes that its commit is no longer main.
 # Never interrupt an in-progress deployment or rollback.
 concurrency:
-  group: stremio-jackett-native-build-and-deploy
+  group: stremio-prowlarr-native-build-and-deploy
   cancel-in-progress: false
 
 jobs:
@@ -42,16 +42,16 @@ jobs:
           push: false
           load: true
           provenance: false
-          tags: stremio-jackett-amd64-test:${{ github.sha }}
-          cache-from: type=gha,scope=stremio-jackett-amd64
-          cache-to: type=gha,scope=stremio-jackett-amd64,mode=max,ignore-error=true
+          tags: stremio-prowlarr-amd64-test:${{ github.sha }}
+          cache-from: type=gha,scope=stremio-prowlarr-amd64
+          cache-to: type=gha,scope=stremio-prowlarr-amd64,mode=max,ignore-error=true
       - name: Smoke-test AMD64 Addon and full routing regressions
         shell: bash
         run: |
           set -Eeuo pipefail
-          image="stremio-jackett-amd64-test:$GITHUB_SHA"
-          docker run -d --rm --name stremio-jackett-ci-amd64 -p 127.0.0.1:38680:3000 "$image"
-          trap 'docker rm -f stremio-jackett-ci-amd64 >/dev/null 2>&1 || true' EXIT
+          image="stremio-prowlarr-amd64-test:$GITHUB_SHA"
+          docker run -d --rm --name stremio-prowlarr-ci-amd64 -p 127.0.0.1:38680:3000 "$image"
+          trap 'docker rm -f stremio-prowlarr-ci-amd64 >/dev/null 2>&1 || true' EXIT
           for attempt in {1..20}; do
             if curl --fail --silent --max-time 3 http://127.0.0.1:38680/manifest.json -o /dev/null; then break; fi
             sleep 2
@@ -60,8 +60,8 @@ jobs:
             python3 -c 'import json,sys; assert "stream" in json.load(sys.stdin).get("resources",[])'
           curl --fail --silent --show-error http://127.0.0.1:38680/configure | grep -qi '</html>'
           curl --fail --silent --show-error http://127.0.0.1:38680/static/config.js -o /dev/null
-          docker cp deployment/test-routing.py stremio-jackett-ci-amd64:/tmp/test-routing.py
-          docker exec -e PYTHONPATH=/app stremio-jackett-ci-amd64 python /tmp/test-routing.py
+          docker cp deployment/test-routing.py stremio-prowlarr-ci-amd64:/tmp/test-routing.py
+          docker exec -e PYTHONPATH=/app stremio-prowlarr-ci-amd64 python /tmp/test-routing.py
 
   build-arm64:
     name: Build and verify ARM64 natively
@@ -81,17 +81,17 @@ jobs:
           push: false
           load: true
           provenance: false
-          tags: stremio-jackett-personal:${{ github.sha }}
-          cache-from: type=gha,scope=stremio-jackett-arm64
-          cache-to: type=gha,scope=stremio-jackett-arm64,mode=max,ignore-error=true
+          tags: stremio-prowlarr-personal:${{ github.sha }}
+          cache-from: type=gha,scope=stremio-prowlarr-arm64
+          cache-to: type=gha,scope=stremio-prowlarr-arm64,mode=max,ignore-error=true
       - name: Smoke-test ARM64 Addon and full routing regressions
         shell: bash
         run: |
           set -Eeuo pipefail
-          image="stremio-jackett-personal:$GITHUB_SHA"
+          image="stremio-prowlarr-personal:$GITHUB_SHA"
           test "$(docker image inspect "$image" --format '{{.Architecture}}')" = "arm64"
-          docker run -d --rm --name stremio-jackett-ci-arm64 -p 127.0.0.1:38680:3000 "$image"
-          trap 'docker rm -f stremio-jackett-ci-arm64 >/dev/null 2>&1 || true' EXIT
+          docker run -d --rm --name stremio-prowlarr-ci-arm64 -p 127.0.0.1:38680:3000 "$image"
+          trap 'docker rm -f stremio-prowlarr-ci-arm64 >/dev/null 2>&1 || true' EXIT
           for attempt in {1..20}; do
             if curl --fail --silent --max-time 3 http://127.0.0.1:38680/manifest.json -o /dev/null; then break; fi
             sleep 2
@@ -100,20 +100,20 @@ jobs:
             python3 -c 'import json,sys; assert "stream" in json.load(sys.stdin).get("resources",[])'
           curl --fail --silent --show-error http://127.0.0.1:38680/configure | grep -qi '</html>'
           curl --fail --silent --show-error http://127.0.0.1:38680/static/config.js -o /dev/null
-          docker cp deployment/test-routing.py stremio-jackett-ci-arm64:/tmp/test-routing.py
-          docker exec -e PYTHONPATH=/app stremio-jackett-ci-arm64 python /tmp/test-routing.py
+          docker cp deployment/test-routing.py stremio-prowlarr-ci-arm64:/tmp/test-routing.py
+          docker exec -e PYTHONPATH=/app stremio-prowlarr-ci-arm64 python /tmp/test-routing.py
       - name: Package verified ARM64 image (no rebuild)
         shell: bash
         run: |
           set -Eeuo pipefail
-          docker save "stremio-jackett-personal:$GITHUB_SHA" | gzip -1 > stremio-jackett-arm64.tar.gz
-          test -s stremio-jackett-arm64.tar.gz
-          ls -lh stremio-jackett-arm64.tar.gz
+          docker save "stremio-prowlarr-personal:$GITHUB_SHA" | gzip -1 > stremio-prowlarr-arm64.tar.gz
+          test -s stremio-prowlarr-arm64.tar.gz
+          ls -lh stremio-prowlarr-arm64.tar.gz
       - name: Upload verified ARM64 image for deployment
         uses: actions/upload-artifact@v4
         with:
-          name: stremio-jackett-arm64-image
-          path: stremio-jackett-arm64.tar.gz
+          name: stremio-prowlarr-arm64-image
+          path: stremio-prowlarr-arm64.tar.gz
           if-no-files-found: error
           compression-level: 0
           retention-days: 3
@@ -127,18 +127,19 @@ jobs:
       - name: Download already-built ARM64 image
         uses: actions/download-artifact@v4
         with:
-          name: stremio-jackett-arm64-image
+          name: stremio-prowlarr-arm64-image
           path: ./deploy-image
       - name: Restore ARM64 image without building
         shell: bash
         run: |
           set -Eeuo pipefail
-          gzip -dc ./deploy-image/stremio-jackett-arm64.tar.gz | docker load
-          image="stremio-jackett-personal:$GITHUB_SHA"
+          gzip -dc ./deploy-image/stremio-prowlarr-arm64.tar.gz | docker load
+          image="stremio-prowlarr-personal:$GITHUB_SHA"
           test "$(docker image inspect "$image" --format '{{.Architecture}}')" = "arm64"
       - name: Transfer image and deploy to VPS with rollback
         shell: bash
         env:
+          # Existing encrypted deployment credentials are not renamed by a repository rename.
           DEPLOY_HOST: ${{ secrets.JACKETT_SSH_HOST }}
           DEPLOY_USER: ${{ secrets.JACKETT_SSH_USER }}
           DEPLOY_KEY: ${{ secrets.JACKETT_SSH_PRIVATE_KEY }}
@@ -163,10 +164,10 @@ jobs:
           fi
           metadata_url_b64="$(printf '%s' "$AIOMETADATA_BASE_URL" | base64 -w 0)"
           port="${DEPLOY_PORT:-22}"
-          [[ "$port" =~ ^[0-9]+$ && "$port" -ge 1 && "$port" -le 65535 ]] || { echo "::error::Invalid JACKETT_SSH_PORT"; exit 1; }
+          [[ "$port" =~ ^[0-9]+$ && "$port" -ge 1 && "$port" -le 65535 ]] || { echo "::error::Invalid deployment SSH port"; exit 1; }
           umask 077
-          keyfile="$RUNNER_TEMP/stremio-jackett-deploy-key"
-          knownfile="$RUNNER_TEMP/stremio-jackett-known-hosts"
+          keyfile="$RUNNER_TEMP/stremio-prowlarr-deploy-key"
+          knownfile="$RUNNER_TEMP/stremio-prowlarr-known-hosts"
           printf '%s\n' "$DEPLOY_KEY" >"$keyfile"
           printf '%s\n' "$DEPLOY_KNOWN_HOSTS" >"$knownfile"
           trap 'rm -f "$keyfile" "$knownfile"' EXIT
@@ -178,8 +179,29 @@ jobs:
             ssh "${ssh_args[@]}" -- "$remote" "sudo -n bash -s -- '$GITHUB_SHA'" <<'REMOTE'
           set -Eeuo pipefail
           sha="$1"
-          repo_dir="/home/ubuntu/stremio-jackett-deploy"
+          repo_dir="/home/ubuntu/stremio-prowlarr-deploy"
+          state_dir="/home/ubuntu/.stremio-prowlarr-deploy"
+          # Rename the existing VPS checkout/state once, without discarding data.
+          previous_repo="/home/ubuntu/stremio-jackett-deploy"
+          previous_state="/home/ubuntu/.stremio-jackett-deploy"
+          if [[ -e "$previous_repo" || -e "$previous_state" ]]; then
+            lock_dir="$state_dir"
+            [[ ! -d "$previous_state" ]] || lock_dir="$previous_state"
+            mkdir -p "$lock_dir"
+            exec 9>"$lock_dir/lock"
+            flock -w 900 9 || { echo "Deployment lock timeout" >&2; exit 1; }
+            if [[ -e "$previous_repo" ]]; then
+              [[ -d "$previous_repo/.git" && ! -e "$repo_dir" ]] || { echo "Conflicting checkout paths; refusing to overwrite" >&2; exit 1; }
+            fi
+            if [[ -e "$previous_state" ]]; then
+              [[ -d "$previous_state" && ! -e "$state_dir" ]] || { echo "Conflicting deployment state paths; refusing to overwrite" >&2; exit 1; }
+            fi
+            if [[ -d "$previous_repo/.git" ]]; then mv -T "$previous_repo" "$repo_dir"; fi
+            if [[ -d "$previous_state" ]]; then mv -T "$previous_state" "$state_dir"; fi
+            flock -u 9
+          fi
           [[ -d "$repo_dir/.git" ]] || { echo "Deploy checkout not initialized: $repo_dir" >&2; exit 1; }
+          git -c safe.directory="$repo_dir" -C "$repo_dir" remote set-url origin https://github.com/hsp1020/stremio-prowlarr.git
           git -c safe.directory="$repo_dir" -C "$repo_dir" fetch --depth 1 origin main >&2
           fetched="$(git -c safe.directory="$repo_dir" -C "$repo_dir" rev-parse FETCH_HEAD)"
           if [[ "$fetched" != "$sha" ]]; then
@@ -195,7 +217,7 @@ jobs:
             exit 1
           fi
 
-          image="stremio-jackett-personal:$GITHUB_SHA"
+          image="stremio-prowlarr-personal:$GITHUB_SHA"
           echo "Transferring already-verified ARM64 image (no VPS compilation)"
           docker save "$image" | gzip -1 | ssh "${ssh_args[@]}" -- "$remote" "gzip -dc | sudo -n docker load"
 
@@ -203,7 +225,7 @@ jobs:
           set -Eeuo pipefail
           sha="$1"
           export AIOMETADATA_BASE_URL="$(printf '%s' "$2" | base64 --decode)"
-          repo_dir="/home/ubuntu/stremio-jackett-deploy"
+          repo_dir="/home/ubuntu/stremio-prowlarr-deploy"
           git -c safe.directory="$repo_dir" -C "$repo_dir" fetch --depth 1 origin main
           fetched="$(git -c safe.directory="$repo_dir" -C "$repo_dir" rev-parse FETCH_HEAD)"
           if [[ "$fetched" != "$sha" ]]; then
