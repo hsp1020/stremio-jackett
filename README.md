@@ -1,7 +1,15 @@
 [![ko-fi](https://ko-fi.com/img/githubbutton_sm.svg)](https://ko-fi.com/P5P2TUSN3)
 
 🇵🇸
-# Stremio Jackett Addon
+# Stremio Prowlarr Addon
+
+**This fork uses Prowlarr only.** The production setup, custom ARM64 build and
+indexer definitions are managed in [hsp1020/prowlarr-custom](https://github.com/hsp1020/prowlarr-custom).
+The existing Stremio manifest ID and valid legacy installation URLs are preserved.
+The original Jackett implementation and install instructions remain on the
+[backup-jackett branch](https://github.com/hsp1020/stremio-jackett/tree/backup-jackett).
+The upstream historical documentation below is retained for reference; use the
+custom Prowlarr deployment for this fork.
 
 Elevate your Stremio experience with seamless access to Jackett torrent links, effortlessly fetching torrents for your
 selected movies within the Stremio interface.

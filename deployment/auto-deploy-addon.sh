@@ -121,13 +121,46 @@ https_ok() {
   done
   return 1
 }
+prepare_prowlarr() {
+  local repo=/home/ubuntu/prowlarr-custom
+  if [[ ! -d "$repo/.git" ]]; then
+    git clone --depth 1 --branch main https://github.com/hsp1020/prowlarr-custom.git "$repo" || return 1
+  fi
+  [[ "$(git -C "$repo" remote get-url origin)" == "https://github.com/hsp1020/prowlarr-custom.git" ]] || return 1
+  # Refuse to switch until the verified image has been installed and all
+  # live indexer probes passed. This never stops or modifies Jackett.
+  bash "$repo/deployment/install.sh"
+}
+write_prowlarr_env() {
+  # The keys stay on the VPS and never appear in Github logs.
+  python3 - "$1" <<'PYENV'
+import json, sys, xml.etree.ElementTree as ET
+from pathlib import Path
+new = ET.parse("/home/ubuntu/prowlarr/config/config.xml").findtext("ApiKey")
+old = json.loads(Path("/home/ubuntu/jackett/config/Jackett/ServerConfig.json").read_text())
+old_key = next((v for k,v in old.items() if k.lower()=="apikey"),None)
+assert isinstance(new,str) and new and isinstance(old_key,str) and old_key
+for key in (new,old_key):
+    assert "\n" not in key and "\r" not in key
+Path(sys.argv[1]).write_text("MANAGED_PROWLARR_HOST=http://prowlarr:9696\nMANAGED_PROWLARR_API_KEY="+new+"\nLEGACY_JACKETT_API_KEY="+old_key+"\n")
+PYENV
+}
 write_override() {
   local image="$1"
-  local temp="${OVERRIDE_FILE}.tmp.$"
-  printf 'services:\n  addon:\n    image: "%s"\n' "$image" > "$temp"
-  if [[ -n "${AIOMETADATA_BASE_URL:-}" ]]; then
-    python3 -c 'import json,sys; print("    environment:\n      AIOMETADATA_BASE_URL: " + json.dumps(sys.argv[1]))' "$AIOMETADATA_BASE_URL" >> "$temp"
-  fi
+  local temp="${OVERRIDE_FILE}.tmp.$$"
+  python3 - "$image" "$temp" "${AIOMETADATA_BASE_URL:-}" "${PROWLARR_ENV_FILE:-}" <<'PYOVERRIDE'
+import json,sys
+from pathlib import Path
+image,path,metadata,envfile=sys.argv[1:]
+env={}
+if metadata: env["AIOMETADATA_BASE_URL"]=metadata
+if envfile:
+    env.update(dict(line.split("=",1) for line in Path(envfile).read_text().splitlines()))
+text="services:\n  addon:\n    image: "+json.dumps(image)+"\n"
+if env:
+    text+="    environment:\n"+"".join("      "+k+": "+json.dumps(v)+"\n" for k,v in env.items())
+Path(path).write_text(text)
+PYOVERRIDE
   chmod 600 "$temp"
   mv "$temp" "$OVERRIDE_FILE"
 }
@@ -145,10 +178,27 @@ deploy() {
     log "ERROR: Prebuilt image $image is not ARM64"
     return 1
   fi
+  log "Preparing verified Prowlarr while production Jackett addon stays live"
+  prepare_prowlarr || { log "Prowlarr preflight failed; production unchanged"; return 1; }
+  PROWLARR_ENV_FILE="$(mktemp "$STATE_DIR/prowlarr-env.XXXXXXXX")"
+  chmod 600 "$PROWLARR_ENV_FILE"
+  write_prowlarr_env "$PROWLARR_ENV_FILE" || { rm -f "$PROWLARR_ENV_FILE"; return 1; }
+  trap 'rm -f "${PROWLARR_ENV_FILE:-}"' EXIT
   log "Starting isolated Docker canary"
-  docker run -d --rm --name "$candidate" "$image" >/dev/null
+  docker run -d --rm --name "$candidate" --network traefik_default --env-file "$PROWLARR_ENV_FILE" "$image" >/dev/null
   if ! container_ok "$candidate"; then
     log "ERROR: Candidate failed manifest check; existing addon untouched"
+    docker rm -f "$candidate" >/dev/null 2>&1 || true
+    return 1
+  fi
+  if ! docker exec "$candidate" python -c '
+import os
+from prowlarr.prowlarr_service import ProwlarrService
+service=ProwlarrService({"prowlarrHost":os.environ["MANAGED_PROWLARR_HOST"],"prowlarrApiKey":os.environ["MANAGED_PROWLARR_API_KEY"]})
+assert {"bt4g-time","bt4g-size","52bt","personal-torrentzota","personal-stremthru"} <= {i.definition_name for i in service.get_indexers()}
+print("Addon to Prowlarr discovery: OK")
+'; then
+    log "Candidate cannot discover Prowlarr indexers; production unchanged"
     docker rm -f "$candidate" >/dev/null 2>&1 || true
     return 1
   fi
@@ -161,7 +211,9 @@ deploy() {
     had_override=true
   fi
   write_override "$image"
-  if compose up -d --no-deps --no-build --force-recreate addon && container_ok addon && https_ok; then
+  if compose up -d --no-deps --no-build --force-recreate addon && container_ok addon && https_ok \
+      && curl -fsS --max-time 15 https://hsp99.duckdns.org/manifest.json | python3 -c 'import json,sys; d=json.load(sys.stdin); assert d["name"].startswith("Prowlarr")' \
+      && docker exec addon python -c 'import os; from prowlarr.prowlarr_service import ProwlarrService; s=ProwlarrService({"prowlarrHost":os.environ["MANAGED_PROWLARR_HOST"],"prowlarrApiKey":os.environ["MANAGED_PROWLARR_API_KEY"]}); assert len(s.get_indexers())>=5'; then
     printf '%s\n' "$sha" >"${LAST_FILE}.tmp"
     mv "${LAST_FILE}.tmp" "$LAST_FILE"
     log "SUCCESS: deployed ${sha}; HTTPS and container verified"
@@ -172,7 +224,7 @@ deploy() {
   if [[ "$had_override" == true ]]; then
     cp -p "$backupdir/override.yml" "$OVERRIDE_FILE"
   else
-    AIOMETADATA_BASE_URL="" write_override "$previous_image"
+    AIOMETADATA_BASE_URL="" PROWLARR_ENV_FILE="" write_override "$previous_image"
   fi
   if compose up -d --no-deps --no-build --force-recreate addon && container_ok addon; then
     log "Rollback container restored"

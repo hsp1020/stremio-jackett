@@ -12,8 +12,8 @@ from utils.cache import cache_results
 from utils.general import season_episode_in_filename
 from utils.logger import setup_logger
 from utils.diagnostics import current_diagnostics
-from jackett.jackett_indexer import JackettIndexer
-from jackett.jackett_result import JackettResult
+from prowlarr.prowlarr_indexer import ProwlarrIndexer
+from prowlarr.prowlarr_result import ProwlarrResult
 
 class TorrentSmartContainer:
     def __init__(self, torrent_items: List[TorrentItem], media):

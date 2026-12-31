@@ -3,7 +3,7 @@
 <head>
     <meta charset="UTF-8">
     <script src="https://cdn.tailwindcss.com"></script>
-    <title>Stremio-Jackett {% if isCommunityVersion %}Community{% endif %}</title>
+    <title>Stremio-Prowlarr {% if isCommunityVersion %}Community{% endif %}</title>
     <style>
         /*On va ajouter la photo de fond */
         body {
@@ -50,10 +50,10 @@
 <body class="backdrop-blur">
 <div id="container" style="display: flex;justify-content: center;align-items: center;">
     <form style="padding: 2rem;border-radius: 1rem" class="bg-opacity-70 bg-white dark:bg-opacity-90 dark:bg-gray-900 w-1/3 m-12">
-        <img src="https://user-images.githubusercontent.com/27040483/28728094-99f3e3f6-73c7-11e7-8f8d-28912dc6ac0d.png"
+        <img src="https://raw.githubusercontent.com/Prowlarr/Prowlarr/master/Logo/256.png"
              alt="logo" style="width: 100px; height: 100px;">
         <div class="space-y-12">
-            <p class="dark:text-white text-center">Stremio-Jackett{% if isCommunityVersion %} Community{% endif %}
+            <p class="dark:text-white text-center">Stremio-Prowlarr{% if isCommunityVersion %} Community{% endif %}
                 v{{ version }}</p>
             <p class="dark:text-white text-center">{% if sponsorMessage %}{{ sponsorMessage | safe }}{% endif %}</p>
             <h1 class="text-base font-semibold leading-7 text-gray-900 dark:text-white"
@@ -102,14 +102,14 @@
                 <br>
                 <div class="relative flex gap-x-3">
                     <div class="flex h-6 items-center">
-                        <input id="jackett" name="jackett" value="jackett" type="checkbox"
+                        <input id="prowlarr" name="prowlarr" value="prowlarr" type="checkbox"
                                class="h-4 w-4 rounded border-gray-300 text-indigo-600 focus:ring-indigo-600" checked
                                oninput="updateProviderFields(true)">
                     </div>
                     <div class="text-sm leading-6">
-                        <label for="jackett" class="block text-sm font-medium mb-2 dark:text-white">Enable
-                            Jackett</label>
-                        <p class="text-gray-500 dark:text-gray-300">Enable Jackett for more results</p>
+                        <label for="prowlarr" class="block text-sm font-medium mb-2 dark:text-white">Enable
+                            Prowlarr</label>
+                        <p class="text-gray-500 dark:text-gray-300">Enable Prowlarr for more results</p>
                     </div>
                 </div>
                 <div class="mt-10 relative flex gap-x-3">
@@ -125,30 +125,31 @@
                 </div>
             </div>
 
-            <div class="border-b border-gray-900/10 dark:border-white/50 pb-12" id="jackett-fields">
-                <h2 class="text-base font-semibold leading-7 text-gray-900 dark:text-white">Jackett Information</h2>
+            <div class="border-b border-gray-900/10 dark:border-white/50 pb-12" id="prowlarr-fields">
+                <h2 class="text-base font-semibold leading-7 text-gray-900 dark:text-white">Prowlarr Information</h2>
                 <p class="mt-1 text-sm leading-6 text-gray-600 dark:text-gray-400">You will enter information about your
-                    Jackett server here</p>
+                    Prowlarr server here</p>
+                <p id="prowlarr-legacy-hint" style="display:none" class="text-sm text-gray-500 dark:text-gray-300">Existing installation: leave both fields blank to keep the migrated server connection.</p>
 
                 <div class="mt-10 grid grid-cols-1 gap-x-6 gap-y-8 sm:grid-cols-6">
                     <div class="sm:col-span-3">
-                        <label for="jackett-host" class="block text-sm font-medium mb-2 dark:text-white">Jackett
+                        <label for="prowlarr-host" class="block text-sm font-medium mb-2 dark:text-white">Prowlarr
                             Host</label>
                         <div class="mt-2">
-                            <input oninput="" type="text" name="jackett-host" id="jackett-host"
-                                   autocomplete="jackett-host"
+                            <input oninput="" type="text" name="prowlarr-host" id="prowlarr-host"
+                                   autocomplete="prowlarr-host"
                                    class="py-3 px-4 block w-full border-gray-200 rounded-lg text-sm focus:border-blue-500 focus:ring-blue-500 disabled:opacity-50 disabled:pointer-events-none dark:bg-slate-900 dark:border-gray-700 dark:text-gray-400 dark:focus:ring-gray-600"
-                                   placeholder="I.e: http(s)://jackett.com without / at end">
+                                   placeholder="e.g. http://prowlarr:9696">
                         </div>
                     </div>
 
                     <div class="sm:col-span-3">
-                        <label for="jackett-api" class="block text-sm font-medium mb-2 dark:text-white">Jackett API
+                        <label for="prowlarr-api" class="block text-sm font-medium mb-2 dark:text-white">Prowlarr API
                             key</label>
                         <div class="mt-2">
-                            <input oninput="" type="text" name="jackett-api" id="jackett-api" autocomplete="jackett-api"
+                            <input oninput="" type="text" name="prowlarr-api" id="prowlarr-api" autocomplete="prowlarr-api"
                                    class="py-3 px-4 block w-full border-gray-200 rounded-lg text-sm focus:border-blue-500 focus:ring-blue-500 disabled:opacity-50 disabled:pointer-events-none dark:bg-slate-900 dark:border-gray-700 dark:text-gray-400 dark:focus:ring-gray-600"
-                                   placeholder="Your Jackett API key">
+                                   placeholder="Your Prowlarr API key">
                         </div>
                     </div>
                 </div>

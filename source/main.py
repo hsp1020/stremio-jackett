@@ -18,8 +18,8 @@ from starlette.responses import FileResponse
 from starlette.concurrency import run_in_threadpool
 
 from debrid.get_debrid_service import get_debrid_service
-from jackett.jackett_result import JackettResult
-from jackett.jackett_service import JackettService
+from prowlarr.prowlarr_result import ProwlarrResult
+from prowlarr.prowlarr_service import ProwlarrService
 from metdata.cinemeta import Cinemeta
 from metdata.tmdb import TMDB
 from torrent.torrent_service import TorrentService
@@ -47,7 +47,7 @@ if root_path and not root_path.startswith("/"):
 
 app = FastAPI(root_path=root_path)
 
-VERSION = "4.2.6"
+VERSION = "4.3.0"
 isDev = os.getenv("NODE_ENV") == "development"
 COMMUNITY_VERSION = True if os.getenv("IS_COMMUNITY_VERSION") == "true" else False
 SPONSOR_MESSAGE = os.getenv("SPONSOR_MESSAGE")
@@ -105,13 +105,13 @@ async def function(file_path: str):
 async def get_manifest():
     return {
         "id": ADDON_ID,
-        "icon": "https://i.imgur.com/tVjqEJP.png",
+        "icon": "https://raw.githubusercontent.com/Prowlarr/Prowlarr/master/Logo/256.png",
         "version": VERSION,
         "catalogs": [],
         "resources": ["stream"],
         "types": ["movie", "series"],
-        "name": "Jackett" + (" Community" if COMMUNITY_VERSION else "") + (" (Dev)" if isDev else ""),
-        "description": "Elevate your Stremio experience with seamless access to Jackett torrent links, effortlessly "
+        "name": "Prowlarr" + (" Community" if COMMUNITY_VERSION else "") + (" (Dev)" if isDev else ""),
+        "description": "Elevate your Stremio experience with seamless access to Prowlarr torrent links, effortlessly "
                        "fetching torrents for your selected movies within the Stremio interface.",
         "behaviorHints": {
             "configurable": True,
@@ -122,7 +122,7 @@ async def get_manifest():
 formatter = logging.Formatter('[%(asctime)s] p%(process)s {%(pathname)s:%(lineno)d} %(levelname)s - %(message)s',
                               '%m-%d %H:%M:%S')
 
-logger.info("Started Jackett Addon")
+logger.info("Started Prowlarr Addon")
 
 # Limit the number of simultaneous heavy searches without consuming
 # threadpool workers while other requests are queued. Playback stays free.
@@ -144,25 +144,27 @@ def _get_results_sync(config: str, stream_type: str, stream_id: str, request: Re
 def _get_results_impl(config: str, stream_type: str, stream_id: str, request: Request):
     diag = current_diagnostics()
     logger.info(f"==== NEW REQUEST ARRIVED: {stream_type} | ID: {stream_id} ====")
-    jackett_service = None
+    prowlarr_service = None
     start = time.time()
     stream_id = stream_id.replace(".json", "")
 
     config = parse_config(config)
+    if config.get("prowlarr_migration_failed"):
+        return {"streams": [{"url": "#", "title": "Configure Prowlarr to update this installation"}]}
     logger.info(stream_type + " request")
 
     if config['metadataProvider'] == "tmdb" and config['tmdbApi']:
         metadata_provider = TMDB(config)
-        if not COMMUNITY_VERSION and config['jackett']:
-            logger.info(f"Getting indexers' languages from Jackett for setting up TMDB")
+        if not COMMUNITY_VERSION and config['prowlarr']:
+            logger.info(f"Getting indexers' languages from Prowlarr for setting up TMDB")
 
             perf_indexers_start = time.perf_counter()
 
-            jackett_service = JackettService(config)
-            metadata_provider.indexers = jackett_service.get_indexers()
+            prowlarr_service = ProwlarrService(config)
+            metadata_provider.indexers = prowlarr_service.get_indexers()
 
             logger.info(
-                f"[PERF] Jackett indexer setup: "
+                f"[PERF] Prowlarr indexer setup: "
                 f"{time.perf_counter() - perf_indexers_start:.3f}s"
             )
     else:
@@ -200,7 +202,7 @@ def _get_results_impl(config: str, stream_type: str, stream_id: str, request: Re
     if COMMUNITY_VERSION or config['cache']:
         logger.info("Getting cached results")
         cached_results = search_cache(media)
-        cached_results = [JackettResult().from_cached_item(torrent, media) for torrent in cached_results]
+        cached_results = [ProwlarrResult().from_cached_item(torrent, media) for torrent in cached_results]
         logger.info("Got " + str(len(cached_results)) + " cached results")
         if diag is not None:
             for item in cached_results:
@@ -211,14 +213,14 @@ def _get_results_impl(config: str, stream_type: str, stream_id: str, request: Re
             search_results = filter_items(cached_results, media, config=config)
             logger.info("Filtered cached results")
 
-    if not COMMUNITY_VERSION and config['jackett'] and len(search_results) < int(config['maxResults']):
+    if not COMMUNITY_VERSION and config['prowlarr'] and len(search_results) < int(config['maxResults']):
         if len(search_results) > 0 and config['cache']:
             logger.info("Not enough cached results found (results: " + str(len(search_results)) + ")")
         elif config['cache']:
             logger.info("No cached results found")
 
-        logger.info("Searching for results on Jackett")
-        jackett_service = jackett_service if jackett_service else JackettService(config)
+        logger.info("Searching for results on Prowlarr")
+        prowlarr_service = prowlarr_service if prowlarr_service else ProwlarrService(config)
 
         rtn_prewarm = None
 
@@ -228,21 +230,21 @@ def _get_results_impl(config: str, stream_type: str, stream_id: str, request: Re
             if rtn_prewarm is None:
                 rtn_prewarm = start_rtn_prewarm()
 
-        jackett_search_results = jackett_service.search(
+        prowlarr_search_results = prowlarr_service.search(
             media,
             prewarm_callback=_start_request_rtn_prewarm,
             prewarm_threshold=2000,
         )
 
-        logger.info("Got " + str(len(jackett_search_results)) + " results from Jackett")
+        logger.info("Got " + str(len(prowlarr_search_results)) + " results from Prowlarr")
 
-        logger.info("Filtering Jackett results")
+        logger.info("Filtering Prowlarr results")
 
         perf_filter_start = time.perf_counter()
 
         try:
-            filtered_jackett_search_results = filter_items(
-                jackett_search_results,
+            filtered_prowlarr_search_results = filter_items(
+                prowlarr_search_results,
                 media,
                 config=config,
                 prefetch_callback=torrent_service.start_web_prefetch,
@@ -256,16 +258,16 @@ def _get_results_impl(config: str, stream_type: str, stream_id: str, request: Re
         logger.info(
             f"[PERF] filter_items TOTAL: "
             f"{time.perf_counter() - perf_filter_start:.3f}s / "
-            f"{len(jackett_search_results)} -> "
-            f"{len(filtered_jackett_search_results)}"
+            f"{len(prowlarr_search_results)} -> "
+            f"{len(filtered_prowlarr_search_results)}"
         )
 
-        logger.info("Filtered Jackett results")
+        logger.info("Filtered Prowlarr results")
 
-        search_results.extend(filtered_jackett_search_results)
+        search_results.extend(filtered_prowlarr_search_results)
     elif diag is not None:
         diag.emit("SEARCH_SKIPPED", community=COMMUNITY_VERSION,
-                  jackett_enabled=bool(config['jackett']), cache_matches=len(search_results),
+                  jackett_enabled=bool(config['prowlarr']), cache_matches=len(search_results),
                   max_results=config['maxResults'])
 
     logger.debug("Converting result to TorrentItems (results: " + str(len(search_results)) + ")")

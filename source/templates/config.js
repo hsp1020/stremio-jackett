@@ -20,10 +20,10 @@ function updateProviderFields(isChangeEvent = false) {
     } else {
         setElementDisplay('debrid-fields', 'none');
     }
-    if (document.getElementById('jackett')?.checked) {
-        setElementDisplay('jackett-fields', 'block');
+    if (document.getElementById('prowlarr')?.checked) {
+        setElementDisplay('prowlarr-fields', 'block');
     } else {
-        setElementDisplay('jackett-fields', 'none');
+        setElementDisplay('prowlarr-fields', 'none');
     }
     if (document.getElementById('tmdb')?.checked) {
         setElementDisplay('tmdb-fields', 'block');
@@ -36,13 +36,15 @@ function updateProviderFields(isChangeEvent = false) {
         setElementDisplay('languages-fields', 'none');
     }
     // if (!isChangeEvent) {
-    //     if (document.getElementById('jackett-fields')) {
-    //         document.getElementById('jackett-host').value = '';
-    //         document.getElementById('jackett-api').value = '';
+    //     if (document.getElementById('prowlarr-fields')) {
+    //         document.getElementById('prowlarr-host').value = '';
+    //         document.getElementById('prowlarr-api').value = '';
     //     }
     //     document.getElementById('debrid-api').value = '';
     // }
 }
+
+let legacyProwlarrCredential = null;
 
 function loadData() {
     const currentUrl = window.location.href;
@@ -50,9 +52,13 @@ function loadData() {
     if (data && data[1].startsWith("ey")) {
         data = atob(data[1]);
         data = JSON.parse(data);
-        if (document.getElementById('jackett-fields')) {
-            document.getElementById('jackett-host').value = data.jackettHost;
-            document.getElementById('jackett-api').value = data.jackettApiKey;
+        legacyProwlarrCredential = data.legacyJackettApiKey || (!("prowlarr" in data) ? data.jackettApiKey : null);
+        if (legacyProwlarrCredential && document.getElementById("prowlarr-legacy-hint")) {
+            document.getElementById("prowlarr-legacy-hint").style.display = "block";
+        }
+        if (document.getElementById('prowlarr-fields')) {
+            document.getElementById('prowlarr-host').value = data.prowlarrHost || '';
+            document.getElementById('prowlarr-api').value = data.prowlarrApiKey || '';
         }
         document.getElementById('debrid-api').value = data.debridKey;
         document.getElementById('tmdb-api').value = data.tmdbApi;
@@ -61,8 +67,8 @@ function loadData() {
         document.getElementById('maxSize').value = data.maxSize;
         document.getElementById('resultsPerQuality').value = data.resultsPerQuality;
         document.getElementById('maxResults').value = data.maxResults;
-        if (document.getElementById('jackett')) {
-            document.getElementById('jackett').checked = data.jackett;
+        if (document.getElementById('prowlarr')) {
+            document.getElementById('prowlarr').checked = data.prowlarr ?? data.jackett;
         }
         if (document.getElementById('cache')) {
             document.getElementById('cache').checked = data.cache;
@@ -112,8 +118,8 @@ loadData();
 
 function getLink(method) {
     const addonHost = new URL(window.location.href).protocol.replace(':', '') + "://" + new URL(window.location.href).host
-    const jackettHost = document.getElementById('jackett-host')?.value;
-    const jackettApi = document.getElementById('jackett-api')?.value;
+    const prowlarrHost = document.getElementById('prowlarr-host')?.value;
+    const prowlarrApi = document.getElementById('prowlarr-api')?.value;
     const debridApi = document.getElementById('debrid-api').value;
     const tmdbApi = document.getElementById('tmdb-api').value;
     const service = document.getElementById('service').value;
@@ -121,7 +127,7 @@ function getLink(method) {
     let maxSize = document.getElementById('maxSize').value;
     let resultsPerQuality = document.getElementById('resultsPerQuality').value;
     let maxResults = document.getElementById('maxResults').value;
-    const jackett = document.getElementById('jackett')?.checked;
+    const prowlarr = document.getElementById('prowlarr')?.checked;
     const cache = document.getElementById('cache')?.checked;
     const torrenting = document.getElementById('torrenting').checked;
     const debrid = document.getElementById('debrid').checked;
@@ -164,8 +170,8 @@ function getLink(method) {
     }
     let data = {
         addonHost,
-        jackettHost,
-        'jackettApiKey': jackettApi,
+        prowlarrHost,
+        'prowlarrApiKey': prowlarrApi,
         service,
         'debridKey': debridApi,
         maxSize,
@@ -177,13 +183,17 @@ function getLink(method) {
         maxResults,
         'exclusion': selectedQualityExclusion,
         tmdbApi,
-        jackett,
+        prowlarr,
         cache,
         torrenting,
         debrid,
         metadataProvider
     };
-    if ((jackett && (jackettHost === '' || jackettApi === '')) || (debrid && debridApi === '') || (metadataProvider === 'tmdb' && tmdbApi === '') || languages.length === 0) {
+    const preserveLegacy = prowlarr && legacyProwlarrCredential && !prowlarrHost && !prowlarrApi;
+    if (preserveLegacy) {
+        data.legacyJackettApiKey = legacyProwlarrCredential;
+    }
+    if ((prowlarr && !preserveLegacy && (!prowlarrHost || !prowlarrApi)) || (debrid && debridApi === '') || (metadataProvider === 'tmdb' && tmdbApi === '') || languages.length === 0) {
         alert('Please fill all required fields');
         return false;
     }

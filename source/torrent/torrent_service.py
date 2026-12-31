@@ -12,7 +12,7 @@ import bencode
 import requests
 from RTN import parse
 
-from jackett.jackett_result import JackettResult
+from prowlarr.prowlarr_result import ProwlarrResult
 from torrent.torrent_item import TorrentItem
 from utils.general import get_info_hash_from_magnet
 from utils.general import season_episode_in_filename
@@ -128,11 +128,11 @@ class TorrentService:
             with self._perf_lock:
                 self._perf["prefetch_errors"] += 1
             self.logger.debug(
-                f"[TorrentPrefetch] failed: {e}"
+                f"[TorrentPrefetch] failed: {type(e).__name__}"
             )
             return None, None
 
-    def start_web_prefetch(self, results: List[JackettResult]):
+    def start_web_prefetch(self, results: List[ProwlarrResult]):
         """
         필터링/RTN이 실행되는 동안 Jackett /dl/ → magnet 요청을 병렬로 선행한다.
         결과가 필요 없어지는 경우에도 검색 결과 자체는 변경하지 않는다.
@@ -151,7 +151,7 @@ class TorrentService:
 
             if (
                 link.startswith(("http://", "https://"))
-                and "/dl/" in link
+                and ("/dl/" in link or re.search(r"/[0-9]+/download(?:\?|$)", link))
             ):
                 candidates.append(link)
 
@@ -188,7 +188,7 @@ class TorrentService:
             f"candidates={len(candidates)} / workers={workers}"
         )
 
-    def convert_and_process(self, results: List[JackettResult]):
+    def convert_and_process(self, results: List[ProwlarrResult]):
         """Jackett 결과를 TorrentItem으로 변환하고 상세 정보 처리"""
         self.logger.debug(f"[TorrentService] 변환 시작. 대상 아이템 수: {len(results)}")
         torrent_items_result = []
@@ -310,8 +310,8 @@ class TorrentService:
 
         return torrent_items_result
 
-    def __process_single(self, result: JackettResult):
-        """단일 JackettResult를 TorrentItem으로 변환하고 상세 정보 처리"""
+    def __process_single(self, result: ProwlarrResult):
+        """단일 ProwlarrResult를 TorrentItem으로 변환하고 상세 정보 처리"""
         try:
             torrent_item = result.convert_to_torrent_item()
             torrent_item.detail_link = getattr(result, 'detail_link', result.link)

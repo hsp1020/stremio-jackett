@@ -1,7 +1,8 @@
-class JackettIndexer:
+class ProwlarrIndexer:
     def __init__(self):
         self.title = None
         self.id = None
+        self.definition_name = None
         self.link = None
         self.type = None
         self.language = None

@@ -6,7 +6,7 @@ from utils.logger import setup_logger
 
 logger = setup_logger(__name__)
 
-class JackettResult:
+class ProwlarrResult:
     def __init__(self):
         self.raw_title = None  # Raw title of the torrent
         self.size = None  # Size of the torrent

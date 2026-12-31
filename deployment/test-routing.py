@@ -4,9 +4,9 @@ from threading import Lock
 from requests.exceptions import ConnectionError
 from types import SimpleNamespace
 
-from jackett.jackett_indexer import JackettIndexer
-from jackett.jackett_result import JackettResult
-from jackett.jackett_service import JackettService
+from prowlarr.prowlarr_indexer import ProwlarrIndexer
+from prowlarr.prowlarr_result import ProwlarrResult
+from prowlarr.prowlarr_service import ProwlarrService
 from metdata.tmdb import TMDB
 from models.movie import Movie
 from models.series import Series
@@ -256,25 +256,25 @@ with patch("metdata.tmdb.requests.get") as network:
     assert tmdb.get_metadata("trakt:1234", "movie") is None
     network.assert_not_called()
 
-service = JackettService({"jackettApiKey": "test", "jackettHost": "http://localhost"})
-indexer = JackettIndexer()
+service = ProwlarrService({"prowlarrApiKey": "test", "prowlarrHost": "http://localhost"})
+indexer = ProwlarrIndexer()
 indexer.id = "regular"
 indexer.title = "Regular"
 indexer.language = "ko"
 indexer.movie_search_capatabilities = ["q", "imdbid", "year"]
 indexer.tv_search_capatabilities = ["q", "imdbid", "season", "ep"]
 captured = []
-service._JackettService__execute_search_tasks = (
+service._ProwlarrService__execute_search_tasks = (
     lambda _indexer, tasks, *_rest: captured.extend(tasks)
 )
-service._JackettService__search_movie_indexer(
+service._ProwlarrService__search_movie_indexer(
     Movie(id="tt26743760", titles=["한국어 영화"], year="2026", languages=["ko"]),
     indexer, None, None, None, None, None,
 )
 assert len(captured) == 1 and captured[0][0]["imdbid"] == "tt26743760"
 assert "q" not in captured[0][0] and "year" not in captured[0][0]
 captured.clear()
-service._JackettService__search_series_indexer(
+service._ProwlarrService__search_series_indexer(
     Series(id="tt26743760:3:1", titles=["한국어 드라마"],
            season="S03", episode="E01", languages=["ko"]),
     indexer, None, None, None, None, None,
@@ -284,14 +284,14 @@ assert captured[0][0]["imdbid"] == "tt26743760"
 assert captured[0][0]["season"] == 3 and captured[0][0]["ep"] == 1
 assert "q" not in captured[0][0]
 captured.clear()
-service._JackettService__search_movie_indexer(
+service._ProwlarrService__search_movie_indexer(
     Movie(id="tt26743760", titles=["English Movie"], year="2026", languages=["en"]),
     indexer, None, None, None, None, None,
 )
 assert captured and captured[0][0]["q"] == "English Movie"
 assert captured[0][0]["imdbid"] == "tt26743760"
 captured.clear()
-service._JackettService__search_movie_indexer(
+service._ProwlarrService__search_movie_indexer(
     Movie(id="tmdb:42", titles=["Movie"], year="2026", languages=["en"]),
     indexer, None, None, None, None, None,
 )
@@ -309,7 +309,7 @@ assert not hasattr(service, "BT4G_MIN_INTERVAL")
 from utils.episode_identity import anime_episode_match
 from utils.general import season_episode_in_filename
 
-anime_indexer = JackettIndexer()
+anime_indexer = ProwlarrIndexer()
 anime_indexer.id = "btdigg-test"
 anime_indexer.title = "Anime text"
 anime_indexer.language = "en"
@@ -323,7 +323,7 @@ def query_set(titles, langs, crosswalk):
                    "S%02d" % s, "E%02d" % e, langs,
                    total_episodes=crosswalk.get("absolute"))
     media.anime_mapping = crosswalk
-    service._JackettService__search_series_indexer(
+    service._ProwlarrService__search_series_indexer(
         media, anime_indexer, None, None, None, None, None)
     assert len(captured) == len(service._deduplicate_search_tasks(captured))
     return {params["q"] for params, _ in captured}
@@ -486,7 +486,7 @@ for animated, expected in (
     captured.clear()
     media = Series("tt1234567:3:13", ["한국어 제목"], "S03", "E13", ["ko"])
     media._is_animation = animated
-    service._JackettService__search_series_indexer(
+    service._ProwlarrService__search_series_indexer(
         media, anime_indexer, None, None, None, None, None)
     assert {params["q"] for params, _ in captured} == expected_queries([
         ("한국어 제목", expected)])
@@ -529,20 +529,13 @@ with patch("metdata.tmdb.requests.get") as network:
     network.assert_not_called()
 
 # Verify t=indexers capability parsing and mode selection, without per-indexer t=caps HTTP calls.
-xml = """
-<indexers>
-  <indexer id="caps-example">
-    <title>Caps Example</title><link>http://example.invalid</link>
-    <type>public</type><language>en</language>
-    <caps><searching>
-      <search available="yes" supportedParams="q"/>
-      <movie-search available="yes" supportedParams="q,imdbid,year"/>
-      <tv-search available="no" supportedParams="q"/>
-    </searching></caps>
-  </indexer>
-</indexers>
-"""
-parsed = service._JackettService__get_indexer_from_xml(xml)
+indexer_fixture = {
+    "id": 1, "name": "Caps Example", "definitionName": "caps-example",
+    "indexerUrls": ["http://example.invalid"], "privacy": "public",
+    "language": "en", "enable": True, "supportsSearch": True, "protocol": "torrent",
+    "capabilities": {"searchParams": ["q"], "movieSearchParams": ["q", "imdbId", "year"], "tvSearchParams": []}
+}
+parsed = service._ProwlarrService__get_indexers_from_json([indexer_fixture])
 assert len(parsed) == 1
 assert parsed[0].search_available is True
 assert parsed[0].movie_search_capatabilities == ["q", "imdbid", "year"]
@@ -550,7 +543,7 @@ assert parsed[0].tv_search_capatabilities is None
 
 captured.clear()
 generic = parsed[0]
-service._JackettService__search_series_indexer(
+service._ProwlarrService__search_series_indexer(
     Series(id="tt26743760:3:1", titles=["Test Series"],
            season="S03", episode="E01", languages=["en"]),
     generic, None, None, None, None, None,
@@ -560,7 +553,7 @@ assert any("S03E01" in t[0]["q"] for t in captured)
 
 captured.clear()
 generic.movie_search_capatabilities = None
-service._JackettService__search_movie_indexer(
+service._ProwlarrService__search_movie_indexer(
     Movie(id="tt26743760", titles=["Test Movie"], year="2026", languages=["en"]),
     generic, None, None, None, None, None,
 )
@@ -569,7 +562,7 @@ assert "imdbid" not in captured[0][0] and "year" not in captured[0][0]
 
 captured.clear()
 generic.search_available = False
-service._JackettService__search_movie_indexer(
+service._ProwlarrService__search_movie_indexer(
     Movie(id="tt26743760", titles=["Test Movie"], year="2026", languages=["en"]),
     generic, None, None, None, None, None,
 )
@@ -577,7 +570,7 @@ assert not captured
 
 captured.clear()
 indexer.movie_search_capatabilities = ["imdbid"]
-service._JackettService__search_movie_indexer(
+service._ProwlarrService__search_movie_indexer(
     Movie(id="tt26743760", titles=["English Movie"], year="2026", languages=["en"]),
     indexer, None, None, None, None, None,
 )
@@ -585,11 +578,11 @@ assert len(captured) == 1 and captured[0][0]["t"] == "movie"
 assert captured[0][0]["imdbid"] == "tt26743760" and "q" not in captured[0][0]
 
 # Tag results by the actual Torznab search parameters, not by indexer capability.
-source_service = JackettService({"jackettApiKey": "test", "jackettHost": "http://localhost"})
+source_service = ProwlarrService({"prowlarrApiKey": "test", "prowlarrHost": "http://localhost"})
 source_queue = Queue()
 
 def stub_search(params, task_name):
-    result = JackettResult()
+    result = ProwlarrResult()
     result.raw_title = "Unrelated Movie S02E03"
     result.info_hash = "hash-" + task_name
     result.parsed_data = SimpleNamespace(
@@ -597,7 +590,7 @@ def stub_search(params, task_name):
     )
     return [result]
 
-source_service._JackettService__execute_search_tasks(
+source_service._ProwlarrService__execute_search_tasks(
     indexer,
     [
         ({"t": "tvsearch", "imdbid": "tt26743760", "q": "Different"}, "id"),
@@ -617,7 +610,7 @@ assert len(results) == 2
 imdb_hit = next(result for result in results if result.imdb_id_search)
 title_hit = next(result for result in results if not result.imdb_id_search)
 assert imdb_hit.imdb_id_search is True and title_hit.imdb_id_search is False
-assert JackettResult().imdb_id_search is False
+assert ProwlarrResult().imdb_id_search is False
 with patch("utils.filter_results._matches_standard_title", return_value=False):
     assert remove_non_matching_title([imdb_hit, title_hit], ["Desired Series"]) == [imdb_hit]
 assert filter_out_non_matching([imdb_hit], "S02", "E03") == [imdb_hit]
@@ -665,15 +658,15 @@ assert MaxSizeFilter({"maxSize": "1.5"}, "movie")(size_items) == [
 ]
 assert MaxSizeFilter({"maxSize": "1.5"}, "series")(size_items) == size_items
 
-broken_indexers = """
-<indexers>
-  <indexer id="broken"><title>Missing language</title></indexer>
-  <indexer id="ok"><title>Working</title><language>en</language>
-    <caps><searching><search available="yes" supportedParams="q"/></searching></caps>
-  </indexer>
-</indexers>"""
-parsed_indexers = service._JackettService__get_indexer_from_xml(broken_indexers)
-assert len(parsed_indexers) == 1 and parsed_indexers[0].id == "ok"
+broken_indexers = [
+    {**indexer_fixture, "id": 2, "language": ""},
+    {**indexer_fixture, "id": 3, "definitionName": "bt4g-time", "language": "zh-CN"},
+    {**indexer_fixture, "id": 4, "enable": False},
+    {**indexer_fixture, "id": 5, "protocol": "usenet"}
+]
+parsed_indexers = service._ProwlarrService__get_indexers_from_json(broken_indexers)
+assert len(parsed_indexers) == 1 and parsed_indexers[0].id == "3"
+assert service._get_indexer_policy(parsed_indexers[0])["search_all_languages"]
 broken_feed = """
 <rss xmlns:torznab="http://torznab.com/schemas/2015/feed"><channel>
   <item><title>Bad seeds</title><size>99</size>
@@ -683,7 +676,7 @@ broken_feed = """
   <item><title>Good</title><size>1000</size>
     <torznab:attr name="seeders" value="40" /></item>
 </channel></rss>"""
-feed = service._JackettService__get_torrent_links_from_xml(broken_feed)
+feed = service._ProwlarrService__get_torrent_links_from_xml(broken_feed)
 assert [item.raw_title for item in feed] == ["Bad seeds", "Good"]
 assert [item.seeders for item in feed] == ["0", "40"]
 
@@ -753,7 +746,7 @@ print("Phase 1+2 filtering, Torznab, ranking, cap and formatter regressions pass
 from utils.filter_results import filter_items
 
 def filtered_candidate(title, resolution, seeders, size):
-    item = JackettResult()
+    item = ProwlarrResult()
     item.raw_title = title
     item.size = str(size)
     item.seeders = str(seeders)
@@ -935,26 +928,23 @@ with patch("utils.cache.requests.get", side_effect=ConnectionError("down")):
     assert search_cache(cache_media) == []
 
 # Same host+API key share cached indexers; different credentials do not.
-jackett_xml = """
-<indexers><indexer id="cached"><title>Cached</title><link>http://invalid</link>
-<type>public</type><language>en</language></indexer></indexers>
-"""
 class IndexerResponse:
-    text = jackett_xml
+    def json(self):
+        return [{**indexer_fixture, "id": 6, "name": "Cached"}]
     def raise_for_status(self):
         pass
 
-JackettService._indexer_cache.clear()
-s1 = JackettService({"jackettApiKey": "test1", "jackettHost": "http://cache-test"})
-s2 = JackettService({"jackettApiKey": "test1", "jackettHost": "http://cache-test"})
-s3 = JackettService({"jackettApiKey": "test2", "jackettHost": "http://cache-test"})
-with patch("jackett.jackett_service.requests.Session.get", return_value=IndexerResponse()) as network:
-    assert s1.get_indexers()[0].id == "cached"
-    assert s2.get_indexers()[0].id == "cached"
+ProwlarrService._indexer_cache.clear()
+s1 = ProwlarrService({"prowlarrApiKey": "test1", "prowlarrHost": "http://cache-test"})
+s2 = ProwlarrService({"prowlarrApiKey": "test1", "prowlarrHost": "http://cache-test"})
+s3 = ProwlarrService({"prowlarrApiKey": "test2", "prowlarrHost": "http://cache-test"})
+with patch("prowlarr.prowlarr_service.requests.Session.get", return_value=IndexerResponse()) as network:
+    assert s1.get_indexers()[0].id == "6"
+    assert s2.get_indexers()[0].id == "6"
     assert network.call_count == 1
-    assert s3.get_indexers()[0].id == "cached"
+    assert s3.get_indexers()[0].id == "6"
     assert network.call_count == 2
-JackettService._indexer_cache.clear()
+ProwlarrService._indexer_cache.clear()
 
 # FastAPI blocking endpoints must run via the framework's threadpool.
 from main import get_results, get_playback, _get_results_sync
@@ -1150,8 +1140,8 @@ assert http200_service._perf["prefetch_followup_get_200"] == 1
 
 # Jackett metrics count requests without caching search responses or
 # truncating valid result sets.
-count_service = JackettService({"jackettApiKey": "measure", "jackettHost": "http://localhost"})
-with patch("jackett.jackett_service.requests.Session.get",
+count_service = ProwlarrService({"prowlarrApiKey": "measure", "prowlarrHost": "http://localhost"})
+with patch("prowlarr.prowlarr_service.requests.Session.get",
            side_effect=[SimpleNamespace(status_code=200),
                         SimpleNamespace(status_code=404),
                         ConnectionError("unavailable")]):
@@ -1168,7 +1158,7 @@ assert count_service._metrics["search_http_non_2xx"] == 1
 assert count_service._metrics["search_http_errors"] == 1
 assert count_service._metrics["search_http_seconds"] >= 0
 assert count_service._metrics["xml_documents"] == 0
-xml_items = count_service._JackettService__get_torrent_links_from_xml(broken_feed)
+xml_items = count_service._ProwlarrService__get_torrent_links_from_xml(broken_feed)
 assert len(xml_items) == 2
 assert count_service._metrics["xml_documents"] == 1
 assert count_service._metrics["xml_items"] == 2

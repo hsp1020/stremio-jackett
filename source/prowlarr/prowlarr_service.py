@@ -7,8 +7,8 @@ import xml.etree.ElementTree as ET
 import requests
 from concurrent.futures import ThreadPoolExecutor, as_completed
 from RTN import parse
-from jackett.jackett_indexer import JackettIndexer
-from jackett.jackett_result import JackettResult
+from prowlarr.prowlarr_indexer import ProwlarrIndexer
+from prowlarr.prowlarr_result import ProwlarrResult
 from models.movie import Movie
 from models.series import Series
 from utils.detection import detect_languages
@@ -55,7 +55,7 @@ class _LazyParsedData:
         else:
             setattr(self.materialize(), name, value)
 
-class JackettService:
+class ProwlarrService:
 
     SEARCH_TIMEOUT = 20.0
     HTTP_TIMEOUT = 20
@@ -82,8 +82,8 @@ class JackettService:
         self.logger = setup_logger(__name__)
         self._diag = current_diagnostics()
         self._indexers = None
-        self.__api_key = config['jackettApiKey']
-        self.__base_url = f"{config['jackettHost']}/api/v2.0"
+        self.__api_key = config['prowlarrApiKey']
+        self.__base_url = config['prowlarrHost'].rstrip('/')
         self.__session = requests.Session()
         self._metrics_lock = threading.Lock()
         self._metrics = {
@@ -126,10 +126,10 @@ class JackettService:
     def _get_indexer_policy(self, indexer):
         return {
             'base_language': str(indexer.language).lower().split('-')[0].strip(),
-            'search_all_languages': str(indexer.id).lower().strip().startswith(('btdigg', 'bt4g')),
+            'search_all_languages': str(getattr(indexer, 'definition_name', None) or indexer.id).lower().strip().startswith(('btdigg', 'bt4g')),
         }
 
-    def _get_unique_key(self, result: JackettResult):
+    def _get_unique_key(self, result: ProwlarrResult):
         if result.info_hash:
             return result.info_hash.lower()
         if result.magnet:
@@ -166,7 +166,7 @@ class JackettService:
         prewarm_callback=None,
         prewarm_threshold=2000,
     ):
-        self.logger.info("Started Jackett search for " + media.type + " " + media.titles[0])
+        self.logger.info("Started Prowlarr search for " + media.type + " " + media.titles[0])
         indexers = self.get_indexers()
         if self._diag is not None:
             self._diag.emit("INDEXERS", indexers=[i.id for i in indexers])
@@ -207,7 +207,7 @@ class JackettService:
                 self.logger.error("Error search thread %s: %s", indexer.title, type(e).__name__)
 
         for indexer in indexers:
-            thread = threading.Thread(target=thread_target, args=(media, indexer), name=f"jackett-{indexer.id}")
+            thread = threading.Thread(target=thread_target, args=(media, indexer), name=f"prowlarr-{indexer.id}")
             thread.daemon = True
             threads.append(thread)
             thread.start()
@@ -352,7 +352,7 @@ class JackettService:
         with self._metrics_lock:
             metrics = dict(self._metrics)
         self.logger.info(
-            "[PERF][JackettHTTP] at_return_requests=%s / errors=%s / "
+            "[PERF][ProwlarrHTTP] at_return_requests=%s / errors=%s / "
             "non_2xx=%s / summed_http_s=%.3f / max_http_s=%.3f / "
             "xml_documents=%s / xml_items=%s / xml_bytes=%s / "
             "xml_parse_s=%.3f / xml_max_s=%.3f",
@@ -433,7 +433,7 @@ class JackettService:
                         if self._diag is not None:
                             self._diag.emit("SEARCH_TASK_ERROR", indexer=indexer.id,
                                             pattern=futures[future][2], error=type(e).__name__)
-                        self.logger.error(f"Error in parallel search task: {e}")
+                        self.logger.error("Error in parallel search task: %s", type(e).__name__)
 
     def __search_movie_indexer(
         self,
@@ -505,18 +505,18 @@ class JackettService:
 
         def search_with_params(params_dict, search_type):
             try:
-                url = f"{self.__base_url}/indexers/{indexer.id}/results/torznab/api"
+                url = f"{self.__base_url}/{indexer.id}/api"
                 if self._diag is not None:
                     self._diag.emit("SEARCH_START", indexer=indexer.id, pattern=search_type,
                                     params={k: params_dict[k] for k in ("t", "q", "cat", "year", "season", "ep", "imdbid") if k in params_dict})
                 response = self._search_torznab_request(url, params_dict)
-                self.logger.debug("[Jackett][Movie][%s] indexer=%s", search_type, indexer.id)
+                self.logger.debug("[Prowlarr][Movie][%s] indexer=%s", search_type, indexer.id)
                 if self._diag is not None:
                     self._diag.emit("SEARCH", indexer=indexer.id, pattern=search_type,
                                     params={k: params_dict[k] for k in ("t", "q", "cat", "year", "season", "ep", "imdbid") if k in params_dict},
                                     http=response.status_code)
                 response.raise_for_status()
-                return self.__get_torrent_links_from_xml(response.text)
+                return self.__get_torrent_links_from_xml(response.text, indexer)
             except Exception as e:
                 if self._diag is not None:
                     self._diag.emit("SEARCH_ERROR", indexer=indexer.id, pattern=search_type,
@@ -670,18 +670,18 @@ class JackettService:
 
         def search_pattern(params_dict, pattern_name):
             try:
-                url = f"{self.__base_url}/indexers/{indexer.id}/results/torznab/api"
+                url = f"{self.__base_url}/{indexer.id}/api"
                 if self._diag is not None:
                     self._diag.emit("SEARCH_START", indexer=indexer.id, pattern=pattern_name,
                                     params={k: params_dict[k] for k in ("t", "q", "cat", "year", "season", "ep", "imdbid") if k in params_dict})
                 response = self._search_torznab_request(url, params_dict)
-                self.logger.debug("[Jackett][Series][%s] indexer=%s", pattern_name, indexer.id)
+                self.logger.debug("[Prowlarr][Series][%s] indexer=%s", pattern_name, indexer.id)
                 if self._diag is not None:
                     self._diag.emit("SEARCH", indexer=indexer.id, pattern=pattern_name,
                                     params={k: params_dict[k] for k in ("t", "q", "cat", "year", "season", "ep", "imdbid") if k in params_dict},
                                     http=response.status_code)
                 response.raise_for_status()
-                return self.__get_torrent_links_from_xml(response.text)
+                return self.__get_torrent_links_from_xml(response.text, indexer)
             except Exception as e:
                 if self._diag is not None:
                     self._diag.emit("SEARCH_ERROR", indexer=indexer.id, pattern=pattern_name,
@@ -897,18 +897,13 @@ class JackettService:
                 return self._indexers
 
             self.logger.info("Indexer cache miss. Requesting API...")
-            url = f"{self.__base_url}/indexers/all/results/torznab/api"
-            params = {
-                'apikey': self.__api_key,
-                't': 'indexers',
-                'configured': 'true',
-            }
+            url = f"{self.__base_url}/api/v1/indexer"
             try:
                 response = self.__session.get(
-                    url, params=params, timeout=self.HTTP_TIMEOUT,
+                    url, headers={"X-Api-Key": self.__api_key}, timeout=self.HTTP_TIMEOUT,
                 )
                 response.raise_for_status()
-                indexers = self.__get_indexer_from_xml(response.text)
+                indexers = self.__get_indexers_from_json(response.json())
             except Exception as e:
                 self.logger.info(
                     "[PERF][IndexerCaps] cache_hit=false / failed=true / lookup_ms=%.1f",
@@ -930,60 +925,40 @@ class JackettService:
             )
             return indexers
 
-    def __get_indexer_from_xml(self, xml_content):
-        xml_root = ET.fromstring(xml_content)
-        indexer_list = []
-        for item in xml_root.findall('.//indexer'):
+    def __get_indexers_from_json(self, definitions):
+        if not isinstance(definitions, list):
+            raise ValueError("Unexpected Prowlarr indexer response")
+        indexers = []
+        for item in definitions:
             try:
-                indexer_id = (item.get('id') or '').strip()
-                raw_language = (item.findtext('language') or '').strip()
-                if not indexer_id or not raw_language:
-                    self.logger.warning("Skipping indexer with missing ID or language")
+                if not item.get("enable") or not item.get("supportsSearch") or str(item.get("protocol")).lower() not in ("torrent", "2"):
                     continue
+                if not isinstance(item.get("id"), int) or item["id"] <= 0:
+                    continue
+                raw_language = str(item.get("language") or "").strip()
+                if not raw_language:
+                    continue
+                indexer = ProwlarrIndexer()
+                indexer.id = str(item["id"])
+                indexer.definition_name = str(item.get("definitionName") or "")
+                indexer.title = str(item.get("name") or indexer.definition_name or indexer.id)
+                indexer.link = next(iter(item.get("indexerUrls") or []), "")
+                indexer.type = str(item.get("privacy") or "private").lower()
+                base_language = raw_language.split("-")[0].lower()
+                indexer.language = raw_language if base_language in self.PRESERVE_FULL_INDEXER_LOCALES else base_language
+                caps = item.get("capabilities") or {}
+                def params(key):
+                    values = caps.get(key) or []
+                    return [value.lower() for value in values if isinstance(value, str)] or None
+                indexer.search_available = bool(params("searchParams"))
+                indexer.movie_search_capatabilities = params("movieSearchParams")
+                indexer.tv_search_capatabilities = params("tvSearchParams")
+                indexers.append(indexer)
+            except (AttributeError, KeyError, TypeError, ValueError):
+                self.logger.warning("Skipping malformed Prowlarr indexer")
+        return indexers
 
-                indexer = JackettIndexer()
-                indexer.id = indexer_id
-                indexer.title = (item.findtext('title') or indexer_id).strip()
-                indexer.link = (item.findtext('link') or '').strip()
-                indexer.type = (item.findtext('type') or '').strip()
-                indexer.search_available = item.find('.//searching/search[@available="yes"]') is not None
-                base_language = raw_language.split('-')[0]
-                if base_language in self.PRESERVE_FULL_INDEXER_LOCALES:
-                    indexer.language = raw_language
-                else:
-                    indexer.language = base_language
-
-                self.logger.info(
-                    f"Indexer: {indexer.title} - {indexer.link} - {indexer.type}"
-                )
-
-                movie_search = item.find('.//searching/movie-search[@available="yes"]')
-                tv_search = item.find('.//searching/tv-search[@available="yes"]')
-
-                if movie_search is not None:
-                    indexer.movie_search_capatabilities = [
-                        part.strip().lower()
-                        for part in movie_search.attrib.get('supportedParams', '').split(',')
-                        if part.strip()
-                    ]
-                else:
-                    self.logger.info(f"Movie search not available for {indexer.title}")
-
-                if tv_search is not None:
-                    indexer.tv_search_capatabilities = [
-                        part.strip().lower()
-                        for part in tv_search.attrib.get('supportedParams', '').split(',')
-                        if part.strip()
-                    ]
-                else:
-                    self.logger.info(f"TV search not available for {indexer.title}")
-
-                indexer_list.append(indexer)
-            except (AttributeError, KeyError, TypeError, ValueError) as exc:
-                self.logger.warning("Skipping malformed indexer: %s", exc)
-        return indexer_list
-
-    def __get_torrent_links_from_xml(self, xml_content):
+    def __get_torrent_links_from_xml(self, xml_content, indexer=None):
         parse_started = time.perf_counter()
         xml_root = ET.fromstring(xml_content)
         result_list = []
@@ -991,7 +966,7 @@ class JackettService:
 
         for item in xml_root.findall('.//item'):
             try:
-                result = JackettResult()
+                result = ProwlarrResult()
 
                 def get_text(tag, default=''):
                     node = item.find(tag)
@@ -1000,17 +975,27 @@ class JackettService:
                 result.raw_title = get_text('title', 'Unknown')
                 raw_size = get_text('size', '0')
                 result.size = raw_size if raw_size.isdigit() else '0'
-                result.indexer = get_text('jackettindexer', 'Unknown')
-                result.privacy = get_text('type', 'public')
+                source = item.find("prowlarrindexer")
+                result.indexer = get_text("prowlarrindexer", getattr(indexer, "title", "Unknown"))
+                result.privacy = (source.get("type") if source is not None else None) or getattr(indexer, "type", "private")
+                if result.privacy not in ("public", "private", "semi-private"):
+                    result.privacy = "private"
 
                 link = get_text('link', '')
                 guid = get_text('guid', '')
 
-                result.link = link if link else guid
-                result.detail_link = guid if guid else link
+                enclosure = item.find("enclosure")
+                result.link = link or (enclosure.get("url", "") if enclosure is not None else "")
+                result.detail_link = get_text("comments") or guid or result.link
 
                 magnet = item.find('.//torznab:attr[@name="magneturl"]', namespace)
                 result.magnet = magnet.get('value') if magnet is not None else None
+                # Prowlarr keeps private links protected. Only public direct
+                # magnets are eligible for the existing zero-HTTP fast path.
+                if result.privacy == "public" and result.magnet and result.magnet.startswith("magnet:?"):
+                    result.link = result.magnet
+                elif result.link.startswith("magnet:?"):
+                    result.magnet = result.link
                 info_hash = item.find('.//torznab:attr[@name="infohash"]', namespace)
                 result.info_hash = info_hash.get('value') if info_hash is not None else None
                 seeders = item.find('.//torznab:attr[@name="seeders"]', namespace)
@@ -1027,7 +1012,7 @@ class JackettService:
             except (AttributeError, KeyError, TypeError, ValueError) as exc:
                 if self._diag is not None:
                     self._diag.emit("REJECT_XML", reason="MALFORMED_ITEM", title=item.findtext("title"),
-                                    indexer=item.findtext("jackettindexer"), error=type(exc).__name__)
+                                    indexer=item.findtext("prowlarrindexer"), error=type(exc).__name__)
                 self.logger.warning("Skipping malformed Torznab result: %s", exc)
 
         elapsed = time.perf_counter() - parse_started

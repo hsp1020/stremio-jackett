@@ -1,7 +1,7 @@
 """Regression checks for the actual filter pipeline (run from source/)."""
 import unittest
 
-from jackett.jackett_result import JackettResult
+from prowlarr.prowlarr_result import ProwlarrResult
 from models.movie import Movie
 from models.series import Series
 from utils.filter_results import filter_items
@@ -28,7 +28,7 @@ def series(titles, year, season, episode, absolute=None, aliases=(), count=None,
 
 class ReleaseFilterTests(unittest.TestCase):
     def check(self, media, raw, expected, imdb=False):
-        item = JackettResult()
+        item = ProwlarrResult()
         item.raw_title = raw
         item.type = media.type
         item.languages = ['en']
@@ -215,7 +215,7 @@ class ReleaseFilterTests(unittest.TestCase):
         # The same raw title can share one RTN parse across results.
         items = []
         for raw in (actual[0], actual[0], actual[1], '好搭档2[第03集].1080p'):
-            item = JackettResult()
+            item = ProwlarrResult()
             item.raw_title = raw
             item.type = 'series'
             item.languages = ['en']
