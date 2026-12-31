@@ -92,12 +92,13 @@ async def configure(request: Request):
     return templates.TemplateResponse(
         request,
         "index.html",
-        {"isCommunityVersion": COMMUNITY_VERSION, "sponsorMessage": SPONSOR_MESSAGE, "version": VERSION}
+        {"isCommunityVersion": COMMUNITY_VERSION, "sponsorMessage": SPONSOR_MESSAGE, "version": VERSION},
+        headers={"Cache-Control": "no-store"}
     )
 
 @app.get("/static/{file_path:path}")
 async def function(file_path: str):
-    response = FileResponse(f"templates/{file_path}")
+    response = FileResponse(f"templates/{file_path}", headers={"Cache-Control": "no-store"} if file_path == "config.js" else None)
     return response
 
 @app.get("/manifest.json")

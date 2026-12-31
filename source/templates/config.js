@@ -68,7 +68,7 @@ function loadData() {
         document.getElementById('resultsPerQuality').value = data.resultsPerQuality;
         document.getElementById('maxResults').value = data.maxResults;
         if (document.getElementById('prowlarr')) {
-            document.getElementById('prowlarr').checked = data.prowlarr ?? data.jackett;
+            document.getElementById('prowlarr').checked = data.prowlarr ?? data.jackett ?? true;
         }
         if (document.getElementById('cache')) {
             document.getElementById('cache').checked = data.cache;
@@ -127,8 +127,13 @@ function getLink(method) {
     let maxSize = document.getElementById('maxSize').value;
     let resultsPerQuality = document.getElementById('resultsPerQuality').value;
     let maxResults = document.getElementById('maxResults').value;
-    const prowlarr = document.getElementById('prowlarr')?.checked;
-    const cache = document.getElementById('cache')?.checked;
+    const prowlarrControl = document.getElementById('prowlarr');
+    if (!prowlarrControl && document.getElementById('jackett')) {
+        alert('Configuration page is outdated. Reload the page.');
+        return false;
+    }
+    const prowlarr = prowlarrControl?.checked === true;
+    const cache = document.getElementById('cache')?.checked === true;
     const torrenting = document.getElementById('torrenting').checked;
     const debrid = document.getElementById('debrid').checked;
     const metadataProvider = document.getElementById('tmdb').checked ? 'tmdb' : 'cinemeta';
@@ -193,7 +198,7 @@ function getLink(method) {
     if (preserveLegacy) {
         data.legacyJackettApiKey = legacyProwlarrCredential;
     }
-    if ((prowlarr && !preserveLegacy && (!prowlarrHost || !prowlarrApi)) || (debrid && debridApi === '') || (metadataProvider === 'tmdb' && tmdbApi === '') || languages.length === 0) {
+    if ((prowlarr && !preserveLegacy && (!prowlarrHost || !prowlarrApi)) || (debrid && debridApi === '') || (metadataProvider === 'tmdb' && tmdbApi === '') || (!selectedLanguages.length && (!getAllLanguages || !prowlarr)) || (prowlarrControl && !prowlarr && !cache)) {
         alert('Please fill all required fields');
         return false;
     }
