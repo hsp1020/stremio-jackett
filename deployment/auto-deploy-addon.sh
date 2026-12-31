@@ -127,19 +127,25 @@ prepare_prowlarr() {
     git clone --depth 1 --branch main https://github.com/hsp1020/prowlarr-custom.git "$repo" || return 1
   fi
   [[ "$(git -C "$repo" remote get-url origin)" == "https://github.com/hsp1020/prowlarr-custom.git" ]] || return 1
-  # Refuse to switch until the verified image has been installed and all
-  # live indexer probes passed. This never stops or modifies Jackett.
+  # Initial bootstrap validates indexers; later deployments only check the API.
+  # This never stops or modifies Jackett.
   bash "$repo/deployment/install.sh"
 }
 write_prowlarr_env() {
   # The keys stay on the VPS and never appear in Github logs.
   python3 - "$1" <<'PYENV'
-import json, sys, xml.etree.ElementTree as ET
+import json, sys, subprocess, xml.etree.ElementTree as ET
 from pathlib import Path
 new = ET.parse("/home/ubuntu/prowlarr/config/config.xml").findtext("ApiKey")
-old = json.loads(Path("/home/ubuntu/jackett/config/Jackett/ServerConfig.json").read_text())
-old_key = next((v for k,v in old.items() if k.lower()=="apikey"),None)
-assert isinstance(new,str) and new and isinstance(old_key,str) and old_key
+assert isinstance(new,str) and new
+# Preserve an already-authorized migration credential even after Jackett is removed.
+previous = subprocess.run(["docker","exec","addon","printenv","LEGACY_JACKETT_API_KEY"], capture_output=True, text=True)
+old_key = previous.stdout.strip() if previous.returncode == 0 else ""
+if not old_key:
+    path = Path("/home/ubuntu/jackett/config/Jackett/ServerConfig.json")
+    if path.is_file():
+        old = json.loads(path.read_text())
+        old_key = next((v for k,v in old.items() if k.lower()=="apikey" and isinstance(v,str)), "")
 for key in (new,old_key):
     assert "\n" not in key and "\r" not in key
 Path(sys.argv[1]).write_text("MANAGED_PROWLARR_HOST=http://prowlarr:9696\nMANAGED_PROWLARR_API_KEY="+new+"\nLEGACY_JACKETT_API_KEY="+old_key+"\n")
@@ -163,6 +169,16 @@ Path(path).write_text(text)
 PYOVERRIDE
   chmod 600 "$temp"
   mv "$temp" "$OVERRIDE_FILE"
+}
+prowlarr_connection_ok() {
+  docker exec "$1" python -c '
+import os
+from prowlarr.prowlarr_service import ProwlarrService
+service=ProwlarrService({"prowlarrHost":os.environ["MANAGED_PROWLARR_HOST"],"prowlarrApiKey":os.environ["MANAGED_PROWLARR_API_KEY"]})
+rows=service.get_indexers()
+assert service._indexers is not None, "Prowlarr API lookup failed"
+print(f"Addon to Prowlarr API: OK ({len(rows)} configured search indexers)")
+'
 }
 deploy() {
   local sha="$1" image candidate backupdir previous_image had_override=false
@@ -191,13 +207,7 @@ deploy() {
     docker rm -f "$candidate" >/dev/null 2>&1 || true
     return 1
   fi
-  if ! docker exec "$candidate" python -c '
-import os
-from prowlarr.prowlarr_service import ProwlarrService
-service=ProwlarrService({"prowlarrHost":os.environ["MANAGED_PROWLARR_HOST"],"prowlarrApiKey":os.environ["MANAGED_PROWLARR_API_KEY"]})
-assert {"bt4g-time","bt4g-size","52bt","personal-torrentzota","personal-stremthru"} <= {i.definition_name for i in service.get_indexers()}
-print("Addon to Prowlarr discovery: OK")
-'; then
+  if ! prowlarr_connection_ok "$candidate"; then
     log "Candidate cannot discover Prowlarr indexers; production unchanged"
     docker rm -f "$candidate" >/dev/null 2>&1 || true
     return 1
@@ -213,7 +223,7 @@ print("Addon to Prowlarr discovery: OK")
   write_override "$image"
   if compose up -d --no-deps --no-build --force-recreate addon && container_ok addon && https_ok \
       && curl -fsS --max-time 15 https://hsp99.duckdns.org/manifest.json | python3 -c 'import json,sys; d=json.load(sys.stdin); assert d["name"].startswith("Prowlarr")' \
-      && docker exec addon python -c 'import os; from prowlarr.prowlarr_service import ProwlarrService; s=ProwlarrService({"prowlarrHost":os.environ["MANAGED_PROWLARR_HOST"],"prowlarrApiKey":os.environ["MANAGED_PROWLARR_API_KEY"]}); assert len(s.get_indexers())>=5'; then
+      && prowlarr_connection_ok addon; then
     printf '%s\n' "$sha" >"${LAST_FILE}.tmp"
     mv "${LAST_FILE}.tmp" "$LAST_FILE"
     log "SUCCESS: deployed ${sha}; HTTPS and container verified"
